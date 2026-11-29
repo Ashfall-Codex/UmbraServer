@@ -59,19 +59,28 @@ public partial class MareHub
         group.PreferDisableSounds = dto.Permissions.HasFlag(GroupPermissions.DisableSounds);
         group.PreferDisableAnimations = dto.Permissions.HasFlag(GroupPermissions.DisableAnimations);
         group.PreferDisableVFX = dto.Permissions.HasFlag(GroupPermissions.DisableVFX);
-        group.IsPaused = dto.Permissions.HasFlag(GroupPermissions.Paused);
+        group.IsPaused = false;
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
+        var permissions = dto.Permissions;
+        permissions.SetPaused(false);
         var groupPairs = DbContext.GroupPairs.Where(p => p.GroupGID == dto.Group.GID).Select(p => p.GroupUserUID).ToList();
         _pairCacheService.InvalidateUsers(groupPairs);
-        await Clients.Users(groupPairs).Client_GroupChangePermissions(new GroupPermissionDto(dto.Group, dto.Permissions)).ConfigureAwait(false);
+        await Clients.Users(groupPairs).Client_GroupChangePermissions(new GroupPermissionDto(dto.Group, permissions)).ConfigureAwait(false);
     }
 
     [Authorize(Policy = "Identified")]
     public async Task GroupChangeIndividualPermissionState(GroupPairUserPermissionDto dto)
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto));
+
+        if (dto?.Group == null || dto.User == null) return;
+        if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal))
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(dto, "foreign UID rejected"));
+            return;
+        }
 
         var (inGroup, groupPair) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         if (!inGroup) return;
@@ -95,7 +104,8 @@ public partial class MareHub
         var groupPairs = DbContext.GroupPairs.Include(p => p.GroupUser).Where(p => p.GroupGID == dto.Group.GID).ToList();
         if (wasPaused != groupPrefs.IsPaused)
             _pairCacheService.InvalidateUsers(groupPairs.Select(p => p.GroupUserUID).Append(UserUID));
-        await Clients.Users(groupPairs.Select(p => p.GroupUserUID)).Client_GroupPairChangePermissions(dto).ConfigureAwait(false);
+        var outgoing = new GroupPairUserPermissionDto(dto.Group, new UserData(UserUID), dto.GroupPairPermissions);
+        await Clients.Users(groupPairs.Select(p => p.GroupUserUID)).Client_GroupPairChangePermissions(outgoing).ConfigureAwait(false);
 
         var allUserPairs = await GetAllPairedClientsWithPauseState().ConfigureAwait(false);
         var self = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
