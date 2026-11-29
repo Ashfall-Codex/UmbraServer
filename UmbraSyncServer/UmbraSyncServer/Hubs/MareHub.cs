@@ -38,7 +38,6 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
     private readonly Version _expectedClientVersion;
     private readonly int _maxCharaDataByUser;
     private readonly AutoDetectScheduleCache _autoDetectScheduleCache;
-    private readonly bool _broadcastPresenceOnPermissionChange;
     private readonly McdfShareStorage _mcdfStorage;
 
     private readonly Lazy<MareDbContext> _dbContextLazy;
@@ -78,7 +77,6 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
         _logger = new MareHubLogger(this, logger);
         _dbContextFactory = mareDbContextFactory;
         _dbContextLazy = new Lazy<MareDbContext>(() => mareDbContextFactory.CreateDbContext());
-        _broadcastPresenceOnPermissionChange = configuration.GetValueOrDefault(nameof(ServerConfiguration.BroadcastPresenceOnPermissionChange), false);
     }
 
     protected override void Dispose(bool disposing)
