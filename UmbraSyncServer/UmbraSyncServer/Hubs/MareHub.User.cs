@@ -918,6 +918,7 @@ public partial class MareHub
         }
 
         var pauseChange = permsRow.IsPaused != dto.Permissions.IsPaused();
+        bool wasEffectivelyPaused = pauseChange && await IsPairEffectivelyPausedAsync(dto.User.UID).ConfigureAwait(false);
 
         permsRow.IsPaused = dto.Permissions.IsPaused();
         permsRow.DisableAnimations = dto.Permissions.IsDisableAnimations();
@@ -946,38 +947,21 @@ public partial class MareHub
             await Clients.User(dto.User.UID).Client_UserUpdateOtherPairPermissions(new UserPermissionsDto(new UserData(UserUID), otherDtoPerm)).ConfigureAwait(false);
         }
 
-        if (otherEntry != null && hasDirectPair)
+        bool presenceChanged = false;
+        if (pauseChange)
         {
-            var otherEntryPerms = await DbContext.Permissions.AsNoTracking()
-                .SingleOrDefaultAsync(p => p.UserUID == dto.User.UID && p.OtherUserUID == UserUID).ConfigureAwait(false);
-
-            if (pauseChange && _broadcastPresenceOnPermissionChange)
+            bool isEffectivelyPaused = await IsPairEffectivelyPausedAsync(dto.User.UID).ConfigureAwait(false);
+            if (isEffectivelyPaused != wasEffectivelyPaused)
             {
-                var otherCharaIdent = await GetUserIdent(dto.User.UID).ConfigureAwait(false);
-
-                if (UserCharaIdent == null || otherCharaIdent == null || (otherEntryPerms?.IsPaused ?? false)) return;
-
-                if (dto.Permissions.IsPaused())
-                {
-                    await Clients.User(UserUID).Client_UserSendOffline(dto).ConfigureAwait(false);
-                    await Clients.User(dto.User.UID).Client_UserSendOffline(new(new(UserUID))).ConfigureAwait(false);
-                }
-                else
-                {
-                    await Clients.User(UserUID).Client_UserSendOnline(new(dto.User, otherCharaIdent)).ConfigureAwait(false);
-                    await Clients.User(dto.User.UID).Client_UserSendOnline(new(new(UserUID), UserCharaIdent)).ConfigureAwait(false);
-                }
+                await SendPausePresenceAsync(dto.User.UID, isEffectivelyPaused).ConfigureAwait(false);
+                presenceChanged = true;
             }
         }
-        
-        var pausedState = dto.Permissions.IsPaused();
+
         _logger.LogCallInfo(MareHubLogger.Args("PermissionsUpdated",
             $"uid={dto.User.UID}",
-            $"paused={pausedState}",
-            "peers=1",
-            "groups=0",
-            "broadcast: SelfPairPermissions + OtherPairPermissions",
-            _broadcastPresenceOnPermissionChange ? "presence-broadcast=legacy-enabled" : "no offline/online broadcast"));
+            $"paused={dto.Permissions.IsPaused()}",
+            presenceChanged ? "presence-broadcast" : "no presence change"));
     }
 
     [Authorize(Policy = "Identified")]
@@ -1270,6 +1254,30 @@ public partial class MareHub
 
     private ClientPair OppositeEntry(string otherUID) =>
                                     DbContext.ClientPairs.AsNoTracking().SingleOrDefault(w => w.User.UID == otherUID && w.OtherUser.UID == UserUID);
+
+    private async Task<bool> IsPairEffectivelyPausedAsync(string otherUid)
+    {
+        var entries = await GetAllPairedClientsWithPauseState().ConfigureAwait(false);
+        var entry = entries.SingleOrDefault(p => string.Equals(p.UID, otherUid, StringComparison.Ordinal));
+        return entry == null || entry.IsPaused;
+    }
+
+    private async Task SendPausePresenceAsync(string otherUid, bool paused)
+    {
+        var otherIdent = await GetUserIdent(otherUid).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(UserCharaIdent) || string.IsNullOrEmpty(otherIdent)) return;
+
+        if (paused)
+        {
+            await Clients.User(UserUID).Client_UserSendOffline(new(new UserData(otherUid))).ConfigureAwait(false);
+            await Clients.User(otherUid).Client_UserSendOffline(new(new UserData(UserUID))).ConfigureAwait(false);
+        }
+        else
+        {
+            await Clients.User(UserUID).Client_UserSendOnline(new(new UserData(otherUid), otherIdent)).ConfigureAwait(false);
+            await Clients.User(otherUid).Client_UserSendOnline(new(new UserData(UserUID), UserCharaIdent)).ConfigureAwait(false);
+        }
+    }
 
     private Task<bool> SharesGroupWith(string otherUID) =>
         (from own in DbContext.GroupPairs.AsNoTracking()

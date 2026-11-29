@@ -100,6 +100,10 @@ public partial class MareHub
         groupPrefs.IsPaused = dto.GroupPairPermissions.IsPaused();
         groupPrefs.DisableVFX = dto.GroupPairPermissions.IsDisableVFX();
 
+        var pauseStatesBefore = wasPaused != groupPrefs.IsPaused
+            ? await GetAllPairedClientsWithPauseState().ConfigureAwait(false)
+            : null;
+
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
         var groupPairs = DbContext.GroupPairs.Include(p => p.GroupUser).Where(p => p.GroupGID == dto.Group.GID).ToList();
@@ -108,37 +112,19 @@ public partial class MareHub
         var outgoing = new GroupPairUserPermissionDto(dto.Group, new UserData(UserUID), dto.GroupPairPermissions);
         await Clients.Users(groupPairs.Select(p => p.GroupUserUID)).Client_GroupPairChangePermissions(outgoing).ConfigureAwait(false);
 
-        var allUserPairs = await GetAllPairedClientsWithPauseState().ConfigureAwait(false);
-        var self = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
+        if (pauseStatesBefore == null) return;
 
-        if (wasPaused == groupPrefs.IsPaused) return;
-
+        var pauseStatesAfter = await GetAllPairedClientsWithPauseState().ConfigureAwait(false);
         foreach (var groupUserPair in groupPairs.Where(u => !string.Equals(u.GroupUserUID, UserUID, StringComparison.Ordinal)).ToList())
         {
-            var userPair = allUserPairs.SingleOrDefault(p => string.Equals(p.UID, groupUserPair.GroupUserUID, StringComparison.Ordinal));
-            if (userPair != null)
-            {
-                if (userPair.IsDirectlyPaused != PauseInfo.NoConnection) continue;
-                if (userPair.IsPausedExcludingGroup(dto.Group.GID) is PauseInfo.Unpaused) continue;
-                if (userPair.IsOtherPausedForSpecificGroup(dto.Group.GID) is PauseInfo.Paused) continue;
-            }
+            var uid = groupUserPair.GroupUserUID;
+            var before = pauseStatesBefore.SingleOrDefault(p => string.Equals(p.UID, uid, StringComparison.Ordinal));
+            var after = pauseStatesAfter.SingleOrDefault(p => string.Equals(p.UID, uid, StringComparison.Ordinal));
+            bool wasEffectivelyPaused = before == null || before.IsPaused;
+            bool isEffectivelyPaused = after == null || after.IsPaused;
+            if (wasEffectivelyPaused == isEffectivelyPaused) continue;
 
-            var groupUserIdent = await GetUserIdent(groupUserPair.GroupUserUID).ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(groupUserIdent))
-            {
-                if (!groupPrefs.IsPaused)
-                {
-                    await Clients.User(UserUID).Client_UserSendOnline(new(groupUserPair.ToUserData(), groupUserIdent)).ConfigureAwait(false);
-                    await Clients.User(groupUserPair.GroupUserUID)
-                        .Client_UserSendOnline(new(self.ToUserData(), UserCharaIdent)).ConfigureAwait(false);
-                }
-                else
-                {
-                    await Clients.User(UserUID).Client_UserSendOffline(new(groupUserPair.ToUserData())).ConfigureAwait(false);
-                    await Clients.User(groupUserPair.GroupUserUID)
-                        .Client_UserSendOffline(new(self.ToUserData())).ConfigureAwait(false);
-                }
-            }
+            await SendPausePresenceAsync(uid, isEffectivelyPaused).ConfigureAwait(false);
         }
     }
 
