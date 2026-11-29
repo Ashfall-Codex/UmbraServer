@@ -164,13 +164,21 @@ public partial class MareHub
                                     on new { U = otherGroupPair.GroupUserUID, G = otherGroupPair.GroupGID }
                                     equals new { U = otherGroupPrefs.UserUID, G = otherGroupPrefs.GroupGID } into otherGroupLeft
                                 from otherGroupPrefs in otherGroupLeft.DefaultIfEmpty()
+                                join ownMemberPerm in DbContext.Permissions.AsNoTracking()
+                                    on new { U = userGroupPair.GroupUserUID, O = otherGroupPair.GroupUserUID }
+                                    equals new { U = ownMemberPerm.UserUID, O = ownMemberPerm.OtherUserUID } into ownMemberLeft
+                                from ownMemberPerm in ownMemberLeft.DefaultIfEmpty()
+                                join otherMemberPerm in DbContext.Permissions.AsNoTracking()
+                                    on new { U = otherGroupPair.GroupUserUID, O = userGroupPair.GroupUserUID }
+                                    equals new { U = otherMemberPerm.UserUID, O = otherMemberPerm.OtherUserUID } into otherMemberLeft
+                                from otherMemberPerm in otherMemberLeft.DefaultIfEmpty()
                                 where userGroupPair.GroupUserUID == uid && otherGroupPair.GroupUserUID != uid
                                 select new
                                 {
                                     UID = Convert.ToString(otherGroupPair.GroupUserUID),
                                     GID = Convert.ToString(otherGroupPair.GroupGID),
-                                    PauseStateSelf = (ownGroupPrefs != null && ownGroupPrefs.IsPaused) || g.IsPaused,
-                                    PauseStateOther = (otherGroupPrefs != null && otherGroupPrefs.IsPaused) || g.IsPaused,
+                                    PauseStateSelf = (ownGroupPrefs != null && ownGroupPrefs.IsPaused) || g.IsPaused || (ownMemberPerm != null && ownMemberPerm.IsPaused),
+                                    PauseStateOther = (otherGroupPrefs != null && otherGroupPrefs.IsPaused) || g.IsPaused || (otherMemberPerm != null && otherMemberPerm.IsPaused),
                                 }).ToListAsync().ConfigureAwait(false);
 
         var query = directQuery.Concat(groupQuery).ToList();

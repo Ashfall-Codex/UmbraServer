@@ -803,9 +803,10 @@ public partial class MareHub
         if (callerPair == null) return;
 
         // Permissions caller pour cette pair (avant suppression)
-        var ownPerms = await DbContext.Permissions.AsNoTracking()
+        var ownPerms = await DbContext.Permissions
             .SingleOrDefaultAsync(p => p.UserUID == UserUID && p.OtherUserUID == dto.User.UID).ConfigureAwait(false);
         bool callerHadPaused = ownPerms?.IsPaused ?? false;
+        if (callerHadPaused) ownPerms!.IsPaused = false;
 
         DbContext.ClientPairs.Remove(callerPair);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
@@ -899,9 +900,10 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
-        if (string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return;
-        ClientPair pair = await DbContext.ClientPairs.SingleOrDefaultAsync(w => w.UserUID == UserUID && w.OtherUserUID == dto.User.UID).ConfigureAwait(false);
-        if (pair == null) return;
+        if (dto?.User == null || string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return;
+        bool hasDirectPair = await DbContext.ClientPairs.AsNoTracking().AnyAsync(w => w.UserUID == UserUID && w.OtherUserUID == dto.User.UID).ConfigureAwait(false);
+        bool sharesGroup = await SharesGroupWith(dto.User.UID).ConfigureAwait(false);
+        if (!hasDirectPair && !sharesGroup) return;
 
         var permsRow = await DbContext.Permissions.SingleOrDefaultAsync(p => p.UserUID == UserUID && p.OtherUserUID == dto.User.UID).ConfigureAwait(false);
         if (permsRow == null)
@@ -937,19 +939,22 @@ public partial class MareHub
         ownPerm.SetSticky(permsRow.Sticky);
         await Clients.User(UserUID).Client_UserUpdateSelfPairPermissions(new UserPermissionsDto(dto.User, ownPerm)).ConfigureAwait(false);
 
-        if (otherEntry != null)
+        if (otherEntry != null || sharesGroup)
         {
             // L'autre user reçoit l'update sans la flag Sticky (c'est privé)
             var otherDtoPerm = dto.Permissions;
             otherDtoPerm.SetSticky(false);
             await Clients.User(dto.User.UID).Client_UserUpdateOtherPairPermissions(new UserPermissionsDto(new UserData(UserUID), otherDtoPerm)).ConfigureAwait(false);
+        }
 
+        if (otherEntry != null && hasDirectPair)
+        {
             var otherEntryPerms = await DbContext.Permissions.AsNoTracking()
                 .SingleOrDefaultAsync(p => p.UserUID == dto.User.UID && p.OtherUserUID == UserUID).ConfigureAwait(false);
 
             if (pauseChange && _broadcastPresenceOnPermissionChange)
             {
-                var otherCharaIdent = await GetUserIdent(pair.OtherUserUID).ConfigureAwait(false);
+                var otherCharaIdent = await GetUserIdent(dto.User.UID).ConfigureAwait(false);
 
                 if (UserCharaIdent == null || otherCharaIdent == null || (otherEntryPerms?.IsPaused ?? false)) return;
 
@@ -1266,4 +1271,10 @@ public partial class MareHub
 
     private ClientPair OppositeEntry(string otherUID) =>
                                     DbContext.ClientPairs.AsNoTracking().SingleOrDefault(w => w.User.UID == otherUID && w.OtherUser.UID == UserUID);
+
+    private Task<bool> SharesGroupWith(string otherUID) =>
+        (from own in DbContext.GroupPairs.AsNoTracking()
+         join other in DbContext.GroupPairs.AsNoTracking() on own.GroupGID equals other.GroupGID
+         where own.GroupUserUID == UserUID && other.GroupUserUID == otherUID
+         select own.GroupGID).AnyAsync();
 }
