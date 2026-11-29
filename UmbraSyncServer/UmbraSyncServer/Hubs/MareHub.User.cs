@@ -923,8 +923,7 @@ public partial class MareHub
         permsRow.DisableAnimations = dto.Permissions.IsDisableAnimations();
         permsRow.DisableSounds = dto.Permissions.IsDisableSounds();
         permsRow.DisableVFX = dto.Permissions.IsDisableVFX();
-        permsRow.Sticky = dto.Permissions.IsSticky() || permsRow.Sticky;
-        DbContext.Update(permsRow);
+        permsRow.Sticky = true;
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
         if (pauseChange)
