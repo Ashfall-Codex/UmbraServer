@@ -32,7 +32,6 @@ public partial class MareHub
         prefs.DisableIndividualVFX = defaultPermissions.DisableIndividualVFX;
         prefs.IndividualIsSticky = defaultPermissions.IndividualIsSticky;
 
-        DbContext.Update(prefs);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
         await Clients.Caller.Client_UserUpdateDefaultPermissions(defaultPermissions).ConfigureAwait(false);
@@ -81,7 +80,6 @@ public partial class MareHub
             prevPerms.DisableSounds = newPerm.IsDisableSounds();
             prevPerms.DisableVFX = newPerm.IsDisableVFX();
             prevPerms.Sticky = newPerm.IsSticky() || setSticky;
-            DbContext.Update(prevPerms);
 
             // Notifications
             var permCopy = newPerm;
@@ -140,7 +138,6 @@ public partial class MareHub
             groupPrefs.DisableAnimations = entry.Value.IsDisableAnimations();
             groupPrefs.DisableSounds = entry.Value.IsDisableSounds();
             groupPrefs.DisableVFX = entry.Value.IsDisableVFX();
-            DbContext.Update(groupPrefs);
         }
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);

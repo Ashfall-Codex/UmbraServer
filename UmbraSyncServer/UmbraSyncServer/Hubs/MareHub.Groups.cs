@@ -2,6 +2,7 @@
 using UmbraSync.API.Data.Enum;
 using UmbraSync.API.Data.Extensions;
 using UmbraSync.API.Dto.Group;
+using UmbraSync.API.Dto.User;
 using MareSynchronosServer.Utils;
 using MareSynchronosShared.Models;
 using MareSynchronosShared.Utils;
@@ -955,6 +956,8 @@ public partial class MareHub
         await DbContext.GroupPairs.AddAsync(newPair).ConfigureAwait(false);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
+        await EnsureGroupMemberPermissionsAsync(group.GID).ConfigureAwait(false);
+
         _logger.LogCallInfo(MareHubLogger.Args(aliasOrGid, "Success"));
 
         var owner = group.Owner ?? await DbContext.Users.AsNoTracking().SingleAsync(u => u.UID == group.OwnerUID).ConfigureAwait(false);
@@ -977,6 +980,18 @@ public partial class MareHub
         foreach (var pair in groupPairs)
         {
             await Clients.User(UserUID).Client_GroupPairJoined(new GroupPairFullInfoDto(group.ToGroupData(), pair.ToUserData(), pair.GetGroupPairUserInfo(), pair.GetGroupPairPermissions())).ConfigureAwait(false);
+        }
+
+        var memberUids = groupPairs.Select(p => p.GroupUserUID).ToList();
+        var pausedRows = await DbContext.Permissions.AsNoTracking()
+            .Where(p => p.IsPaused && ((p.UserUID == UserUID && memberUids.Contains(p.OtherUserUID)) || (p.OtherUserUID == UserUID && memberUids.Contains(p.UserUID))))
+            .ToListAsync().ConfigureAwait(false);
+        foreach (var row in pausedRows)
+        {
+            var selfPerm = row.ToUserPermissions(setSticky: true);
+            var otherPerm = row.ToUserPermissions();
+            await Clients.User(row.UserUID).Client_UserUpdateSelfPairPermissions(new UserPermissionsDto(new UserData(row.OtherUserUID), selfPerm)).ConfigureAwait(false);
+            await Clients.User(row.OtherUserUID).Client_UserUpdateOtherPairPermissions(new UserPermissionsDto(new UserData(row.UserUID), otherPerm)).ConfigureAwait(false);
         }
 
         var allUserPairs = await GetAllPairedClientsWithPauseState().ConfigureAwait(false);
@@ -1318,5 +1333,37 @@ public partial class MareHub
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
         _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
+    }
+
+    private async Task EnsureGroupMemberPermissionsAsync(string gid)
+    {
+        try
+        {
+            await DbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO user_permission_sets (user_uid, other_user_uid, disable_animations, disable_sounds, disable_vfx, is_paused, sticky)
+                SELECT {UserUID}, gp.group_user_uid, false, false, false, false, false
+                FROM group_pairs gp WHERE gp.group_gid = {gid} AND gp.group_user_uid <> {UserUID}
+                UNION ALL
+                SELECT gp.group_user_uid, {UserUID}, false, false, false, false, false
+                FROM group_pairs gp WHERE gp.group_gid = {gid} AND gp.group_user_uid <> {UserUID}
+                ON CONFLICT (user_uid, other_user_uid) DO NOTHING
+                """).ConfigureAwait(false);
+
+            var unpaused = await DbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE user_permission_sets SET is_paused = false
+                WHERE user_uid = {UserUID} AND is_paused AND NOT sticky
+                  AND other_user_uid IN (SELECT group_user_uid FROM group_pairs WHERE group_gid = {gid})
+                """).ConfigureAwait(false);
+
+            if (unpaused > 0)
+            {
+                var members = await DbContext.GroupPairs.AsNoTracking().Where(p => p.GroupGID == gid).Select(p => p.GroupUserUID).ToListAsync().ConfigureAwait(false);
+                _pairCacheService.InvalidateUsers(members);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(gid, "member_permissions_failed", ex.Message));
+        }
     }
 }
