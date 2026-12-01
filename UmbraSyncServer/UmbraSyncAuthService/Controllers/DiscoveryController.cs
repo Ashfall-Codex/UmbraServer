@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using MareSynchronosAuthService.Services;
+using MareSynchronosAuthService.Services.Discovery;
 using MareSynchronosShared.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -23,6 +24,11 @@ public class DiscoveryController : Controller
     private const int RequestMaxPerMinute = 10;
     private static readonly TimeSpan RequestBurst = TimeSpan.FromSeconds(3);
     private const int AcceptMaxPerMinute = 20;
+    private const int PublishMaxPerMinute = 12;
+    private const int MaxPublishBodyBytes = 4 * 1024;
+    private const int MaxQueryBodyBytes = 16 * 1024;
+    private const string EnforceBindingKey = "NearbyDiscovery:EnforceCharacterBinding";
+    private const string HideUidKey = "NearbyDiscovery:HideUidWhenRequestsRefused";
 
     private readonly DiscoveryWellKnownProvider _provider;
     private readonly DiscoveryPresenceService _presence;
@@ -46,6 +52,8 @@ public class DiscoveryController : Controller
 
     private string CallerUid => User?.Claims?.FirstOrDefault(c => c.Type == MareClaimTypes.Uid)?.Value ?? string.Empty;
 
+    private string CallerCharaIdent => User?.Claims?.FirstOrDefault(c => c.Type == MareClaimTypes.CharaIdent)?.Value ?? string.Empty;
+
     private IActionResult TooManyRequests() => StatusCode(StatusCodes.Status429TooManyRequests, new { code = "RATE_LIMITED" });
 
     public sealed class QueryRequest
@@ -63,6 +71,7 @@ public class DiscoveryController : Controller
     }
 
     [HttpPost("query")]
+    [RequestSizeLimit(MaxQueryBodyBytes)]
     public async Task<IActionResult> Query([FromBody] QueryRequest req)
     {
         if (req == null) return BadRequest();
@@ -78,14 +87,20 @@ public class DiscoveryController : Controller
         if (!await RedisRateLimiter.TryAcquireAsync(_redis.GetDatabase(), "ndquery", uid, QueryMaxPerMinute, TimeSpan.FromMinutes(1)).ConfigureAwait(false))
             return TooManyRequests();
 
+        bool hideUidWhenRefused = _configuration.GetValue(HideUidKey, false);
         List<QueryResponseEntry> matches = new();
-        foreach (var h in req.Hashes.Distinct(StringComparer.Ordinal).Take(MaxHashesPerQuery))
+        foreach (var h in req.Hashes.Where(candidate => DiscoveryPublishValidator.IsWellFormedHash(candidate)).Distinct(StringComparer.Ordinal).Take(MaxHashesPerQuery))
         {
             var (found, token, targetUid, displayName) = _presence.TryMatchAndIssueToken(uid, h);
-            if (found)
+            if (!found) continue;
+
+            matches.Add(new QueryResponseEntry
             {
-                matches.Add(new QueryResponseEntry { Hash = h, Token = token, Uid = targetUid, DisplayName = displayName });
-            }
+                Hash = h,
+                Token = token,
+                Uid = token == null && hideUidWhenRefused ? string.Empty : targetUid,
+                DisplayName = displayName,
+            });
         }
 
         return Json(matches);
@@ -109,7 +124,9 @@ public class DiscoveryController : Controller
         if (!await RedisRateLimiter.TryAcquireAsync(_redis.GetDatabase(), "ndrequest", fromUid, RequestMaxPerMinute, TimeSpan.FromMinutes(1), RequestBurst).ConfigureAwait(false))
             return TooManyRequests();
 
-        if (!_presence.ConsumeToken(req.Token, fromUid, out var targetUid))
+        if (req.Token.Length > DiscoveryPublishValidator.MaxTokenLength
+            || !_presence.ConsumeToken(req.Token, fromUid, out var targetUid)
+            || !_presence.AcceptsRequests(targetUid))
             return BadRequest(new { code = "INVALID_TOKEN" });
 
         var fromAlias = ResolveDisplayName(fromUid);
@@ -197,17 +214,41 @@ public class DiscoveryController : Controller
     }
 
     [HttpPost("publish")]
-    public IActionResult Publish([FromBody] PublishRequest req)
+    [RequestSizeLimit(MaxPublishBodyBytes)]
+    public async Task<IActionResult> Publish([FromBody] PublishRequest req)
     {
+        if (req == null) return BadRequest();
         if (_provider.IsExpired(req.SaltB64))
         {
             return BadRequest(new { code = "DISCOVERY_SALT_EXPIRED" });
         }
+
         var uid = CallerUid;
-        if (string.IsNullOrEmpty(uid) || req?.Hashes == null || req.Hashes.Length == 0)
+        if (string.IsNullOrEmpty(uid) || req.Hashes == null || req.Hashes.Length == 0)
             return Accepted();
 
-        _presence.Publish(uid, req.Hashes, req.DisplayName, req.AllowRequests);
+        if (!await RedisRateLimiter.TryAcquireAsync(_redis.GetDatabase(), "ndpublish", uid, PublishMaxPerMinute, TimeSpan.FromMinutes(1)).ConfigureAwait(false))
+            return TooManyRequests();
+
+        string? hash;
+        string? displayName = null;
+        if (DiscoveryPublishValidator.TryBindToCharacter(req.DisplayName, DiscoveryPublishValidator.SaltHex(req.SaltB64), CallerCharaIdent, out var boundHash)
+            && Array.Exists(req.Hashes, h => string.Equals(h, boundHash, StringComparison.Ordinal)))
+        {
+            hash = boundHash;
+            displayName = DiscoveryPublishValidator.SanitizeDisplayName(req.DisplayName);
+        }
+        else
+        {
+            _presence.ReportUnboundPublish(uid);
+            hash = _configuration.GetValue(EnforceBindingKey, false)
+                ? null
+                : Array.Find(req.Hashes, h => DiscoveryPublishValidator.IsWellFormedHash(h));
+        }
+
+        if (hash != null)
+            _presence.Publish(uid, hash, displayName, req.AllowRequests);
+
         return Accepted();
     }
 }

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using UmbraSync.API.Dto.Account;
 using MareSynchronosShared.Data;
 using MareSynchronosShared.Metrics;
@@ -11,18 +10,6 @@ using MareSynchronosShared.Models;
 
 namespace MareSynchronosAuthService.Services;
 
-internal record IpRegistrationCount
-{
-    private int count = 1;
-    public int Count => count;
-    public Task ResetTask { get; set; }
-	public CancellationTokenSource ResetTaskCts { get; set; }
-    public void IncreaseCount()
-    {
-        Interlocked.Increment(ref count);
-    }
-}
-
 public class AccountRegistrationService
 {
     private readonly MareMetrics _metrics;
@@ -30,7 +17,7 @@ public class AccountRegistrationService
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly IConfigurationService<AuthServiceConfiguration> _configurationService;
     private readonly ILogger<AccountRegistrationService> _logger;
-    private readonly ConcurrentDictionary<string, IpRegistrationCount> _registrationsPerIp = new(StringComparer.Ordinal);
+    private static readonly IpAttemptLimiter RegistrationsPerIp = new();
 
     private Regex _registrationUserAgentRegex = new Regex(@"^MareSynchronos/", RegexOptions.Compiled);
 
@@ -55,27 +42,9 @@ public class AccountRegistrationService
             return reply;
         }
 
-        if (_registrationsPerIp.TryGetValue(ip, out var registrationCount)
-            && registrationCount.Count >= _configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.RegisterIpLimit), 3))
+        if (!TryReserveRegistration(ip))
         {
             _logger.LogWarning("Rejecting {ip} for registration spam", ip);
-
-            if (registrationCount.ResetTask == null)
-            {
-				registrationCount.ResetTaskCts = new CancellationTokenSource();
-
-				if (registrationCount.ResetTaskCts != null)
-					registrationCount.ResetTaskCts.Cancel();
-
-                registrationCount.ResetTask = Task.Run(async () =>
-                {
-                    await Task.Delay(TimeSpan.FromMinutes(_configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.RegisterIpDurationInMinutes), 10))).ConfigureAwait(false);
-
-                }).ContinueWith((t) =>
-                {
-                    _registrationsPerIp.Remove(ip, out _);
-                }, registrationCount.ResetTaskCts.Token);
-            }
             reply.ErrorMessage = "Too many registrations from this IP. Please try again later.";
             return reply;
         }
@@ -115,39 +84,17 @@ public class AccountRegistrationService
         reply.Success = true;
         reply.UID = user.UID;
 
-        RecordIpRegistration(ip);
-
 		return reply;
     }
 
-    private void RecordIpRegistration(string ip)
+    private bool TryReserveRegistration(string ip)
     {
-        // Config declares WhitelistedIps as ICollection<string>; request the exact stored type to avoid type mismatch exceptions
         var whitelisted = _configurationService.GetValueOrDefault<ICollection<string>>(nameof(AuthServiceConfiguration.WhitelistedIps), Array.Empty<string>());
-        if (!whitelisted.Any(w => ip.Contains(w, StringComparison.OrdinalIgnoreCase)))
-        {
-            if (_registrationsPerIp.TryGetValue(ip, out var count))
-            {
-                count.IncreaseCount();
-            }
-            else
-            {
-                count = _registrationsPerIp[ip] = new IpRegistrationCount();
+        if (whitelisted.Any(w => ip.Contains(w, StringComparison.OrdinalIgnoreCase)))
+            return true;
 
-				if (count.ResetTaskCts != null)
-					count.ResetTaskCts.Cancel();
-
-				count.ResetTaskCts = new CancellationTokenSource();
-
-                count.ResetTask = Task.Run(async () =>
-                {
-                    await Task.Delay(TimeSpan.FromMinutes(_configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.RegisterIpDurationInMinutes), 10))).ConfigureAwait(false);
-
-                }).ContinueWith((t) =>
-                {
-                    _registrationsPerIp.Remove(ip, out _);
-                }, count.ResetTaskCts.Token);
-            }
-        }
+        int limit = _configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.RegisterIpLimit), 3);
+        var window = TimeSpan.FromMinutes(_configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.RegisterIpDurationInMinutes), 10));
+        return RegistrationsPerIp.Increment(ip, window) <= limit;
     }
 }

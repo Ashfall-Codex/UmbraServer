@@ -363,7 +363,9 @@ public class ServerFilesController : ControllerBase
                     using var hashStream = new HashingStream(blake3Stream, SHA1.Create());
                     hashStream.DisposeUnderlying = false;
 
-                    await decStream.CopyToAsync(hashStream, requestAborted).ConfigureAwait(false);
+                    long maxRawBytes = BoundedStreamCopy.ToByteLimit(
+                        _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.MaxDecompressedFileSizeMiB), 512));
+                    await BoundedStreamCopy.CopyAsync(decStream, hashStream, maxRawBytes, requestAborted).ConfigureAwait(false);
                     decStream.Close();
 
                     var hashString = BitConverter.ToString(hashStream.Finish())
@@ -403,6 +405,11 @@ public class ServerFilesController : ControllerBase
         {
             _logger.LogInformation("Upload of {hash} aborted by client", hash);
             return BadRequest();
+        }
+        catch (BoundedStreamCopy.LimitExceededException e)
+        {
+            _logger.LogWarning("Upload of {hash} rejected: decompressed size exceeds {limit} bytes", hash, e.LimitBytes);
+            return StatusCode(StatusCodes.Status413PayloadTooLarge);
         }
         catch (Exception e)
         {

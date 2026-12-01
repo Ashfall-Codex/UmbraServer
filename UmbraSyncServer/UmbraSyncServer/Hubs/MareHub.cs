@@ -158,6 +158,11 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
     [Authorize(Policy = "Authenticated")]
     public override async Task OnConnectedAsync()
     {
+        if (await RejectInvalidSessionOnConnectAsync().ConfigureAwait(false))
+        {
+            return;
+        }
+
         var transport = GetTransportType();
         var continent = Continent;
         ConnectionMetaByConnectionId[Context.ConnectionId] = new ConnectionMeta(DateTime.UtcNow, transport, continent);
@@ -233,6 +238,12 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
     [Authorize(Policy = "Authenticated")]
     public override async Task OnDisconnectedAsync(Exception exception)
     {
+        if (IsRejectedSession)
+        {
+            await base.OnDisconnectedAsync(exception).ConfigureAwait(false);
+            return;
+        }
+
         ConnectionMetaByConnectionId.TryRemove(Context.ConnectionId, out var meta);
         var transport = meta.Transport ?? "unknown";
         var continent = meta.Continent ?? Continent;

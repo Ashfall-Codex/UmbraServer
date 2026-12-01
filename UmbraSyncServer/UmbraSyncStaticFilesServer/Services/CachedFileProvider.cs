@@ -88,7 +88,9 @@ public sealed class CachedFileProvider : IDisposable
                 {
                     using var decStream = LZ4Stream.Decode(countStream, extraMemory: 0, leaveOpen: true);
                     using var hashStream = new HashingStream(Stream.Null, sha1) { DisposeUnderlying = false };
-                    await decStream.CopyToAsync(hashStream, ct).ConfigureAwait(false);
+                    long maxRawBytes = BoundedStreamCopy.ToByteLimit(
+                        _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.MaxDecompressedFileSizeMiB), 512));
+                    await BoundedStreamCopy.CopyAsync(decStream, hashStream, maxRawBytes, ct).ConfigureAwait(false);
                     computedHash = Convert.ToHexString(hashStream.Finish());
                 }
 

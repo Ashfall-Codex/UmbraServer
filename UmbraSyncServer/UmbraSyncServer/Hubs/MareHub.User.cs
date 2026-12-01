@@ -20,7 +20,6 @@ namespace MareSynchronosServer.Hubs;
 
 public partial class MareHub
 {
-    private static readonly string[] AllowedExtensionsForGamePaths = { ".mdl", ".tex", ".mtrl", ".tmb", ".pap", ".avfx", ".atex", ".sklb", ".eid", ".phyb", ".pbd", ".scd", ".skp", ".shpk", ".kdb" };
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _pushIntegrityChecked = new(StringComparer.Ordinal);
     private static readonly TimeSpan PushIntegrityTtl = TimeSpan.FromMinutes(30);
 
@@ -592,12 +591,12 @@ public partial class MareHub
                 if (replacement == null) continue;
 
                 var gamePaths = replacement.GamePaths ?? [];
-                var invalidPaths = gamePaths.Where(p => p == null || !GamePathRegex().IsMatch(p)
-                    || !AllowedExtensionsForGamePaths.Any(e => p.EndsWith(e, StringComparison.OrdinalIgnoreCase))).ToList();
+                var invalidPaths = gamePaths.Where(p => !GamePathPolicy.IsSafeFileGamePath(p) || !GamePathRegex().IsMatch(p)).ToList();
                 replacement.GamePaths = gamePaths.Where(p => !invalidPaths.Contains(p, StringComparer.Ordinal)).ToArray();
                 bool validGamePaths = replacement.GamePaths.Length > 0;
                 bool validHash = string.IsNullOrEmpty(replacement.Hash) || FileHash.IsAccepted(replacement.Hash);
-                bool validFileSwapPath = string.IsNullOrEmpty(replacement.FileSwapPath) || GamePathRegex().IsMatch(replacement.FileSwapPath);
+                bool validFileSwapPath = string.IsNullOrEmpty(replacement.FileSwapPath)
+                    || (GamePathPolicy.IsSafeGamePath(replacement.FileSwapPath) && GamePathRegex().IsMatch(replacement.FileSwapPath));
 
                 // BLAKE3 annoncé par l'émetteur : relayé tel quel s'il est bien formé, sinon vidé (l'entrée reste).
                 if (!string.IsNullOrEmpty(replacement.Blake3) && !FileHash.IsBlake3(replacement.Blake3))

@@ -67,8 +67,9 @@ public static class TexTranscoder
         if (format != FormatA8R8G8B8 && format != FormatX8R8G8B8) return TexTranscodeResult.SkippedUnsupportedFormat;
         if (width < 4 || height < 4) return TexTranscodeResult.SkippedTooSmall;
 
-        int pixelBytes = width * height * 4;
-        if (tex.Length < HeaderSize + pixelBytes) return TexTranscodeResult.Failed; // header ment sur les dimensions
+        long declaredPixelBytes = (long)width * height * 4;
+        if (tex.Length < HeaderSize + declaredPixelBytes) return TexTranscodeResult.Failed; // header ment sur les dimensions
+        int pixelBytes = (int)declaredPixelBytes;
 
         // FFXIV A8R8G8B8 est stocké en ordre B,G,R,A.
         

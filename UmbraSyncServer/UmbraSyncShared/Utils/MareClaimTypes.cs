@@ -7,4 +7,5 @@ public static class MareClaimTypes
     public const string CharaIdent = "character_identification";
     public const string Internal = "internal";
     public const string Continent = "continent";
+    public const string KeyFingerprint = "key_fp";
 }

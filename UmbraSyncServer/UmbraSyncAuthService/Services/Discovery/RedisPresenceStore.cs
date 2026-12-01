@@ -26,25 +26,88 @@ public sealed class RedisPresenceStore : IDiscoveryPresenceStore
     private static string KeyForToken(string token) => $"nd:token:{token}";
     private static string KeyForUidSet(string uid) => $"nd:uid:{uid}";
 
-    public void Publish(string uid, IEnumerable<string> hashes, string? displayName = null, bool allowRequests = true)
+    private const int MaxPreviousHashes = 16;
+    private const int UidGateCount = 64;
+    private readonly Lock[] _uidGates = [.. Enumerable.Range(0, UidGateCount).Select(_ => new Lock())];
+
+    private Lock GateFor(string uid) => _uidGates[(uid.GetHashCode(StringComparison.Ordinal) & int.MaxValue) % UidGateCount];
+
+    public PresencePublishResult Publish(string uid, string hash, string? displayName, bool allowRequests)
     {
-        var entries = hashes.Distinct(StringComparer.Ordinal).ToArray();
-        if (entries.Length == 0) return;
-        var batch = _db.CreateBatch();
-        foreach (var h in entries)
+        lock (GateFor(uid))
         {
-            var key = KeyForHash(h);
-            var payload = JsonSerializer.Serialize(new Presence(uid, displayName, allowRequests), _jsonOpts);
-            batch.StringSetAsync(key, payload, _presenceTtl);
-            // Index this hash under the publisher uid for fast unpublish
-            batch.SetAddAsync(KeyForUidSet(uid), h);
-            batch.KeyExpireAsync(KeyForUidSet(uid), _presenceTtl);
+            return PublishExclusive(uid, hash, displayName, allowRequests);
         }
-        batch.Execute();
-        _logger.LogDebug("RedisPresenceStore: published {count} hashes", entries.Length);
+    }
+
+    private PresencePublishResult PublishExclusive(string uid, string hash, string? displayName, bool allowRequests)
+    {
+        try
+        {
+            var key = KeyForHash(hash);
+            var payload = JsonSerializer.Serialize(new Presence(uid, displayName, allowRequests), _jsonOpts);
+            var current = ReadPresence(_db.StringGet(key));
+            if (current != null && !string.Equals(current.Uid, uid, StringComparison.Ordinal))
+                return PresencePublishResult.HeldByAnotherUid;
+
+            if (current == null && !_db.StringSet(key, payload, _presenceTtl, When.NotExists))
+            {
+                current = ReadPresence(_db.StringGet(key));
+                if (current == null || !string.Equals(current.Uid, uid, StringComparison.Ordinal))
+                    return PresencePublishResult.HeldByAnotherUid;
+            }
+
+            if (current != null)
+                _db.StringSet(key, payload, _presenceTtl);
+
+            var setKey = KeyForUidSet(uid);
+            var batch = _db.CreateBatch();
+            foreach (var member in _db.SetMembers(setKey).Take(MaxPreviousHashes))
+            {
+                var previous = (string?)member;
+                if (string.IsNullOrEmpty(previous) || string.Equals(previous, hash, StringComparison.Ordinal)) continue;
+                var owner = ReadPresence(_db.StringGet(KeyForHash(previous)));
+                if (owner != null && string.Equals(owner.Uid, uid, StringComparison.Ordinal))
+                    _ = batch.KeyDeleteAsync(KeyForHash(previous));
+                _ = batch.SetRemoveAsync(setKey, member);
+            }
+
+            // Index this hash under the publisher uid for fast unpublish
+            _ = batch.SetAddAsync(setKey, hash);
+            _ = batch.KeyExpireAsync(setKey, _presenceTtl);
+            batch.Execute();
+            return PresencePublishResult.Stored;
+        }
+        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        {
+            _logger.LogWarning(ex, "RedisPresenceStore: publish failed");
+            return PresencePublishResult.Unavailable;
+        }
+    }
+
+    private static Presence? ReadPresence(RedisValue value)
+    {
+        if (!value.HasValue) return null;
+        try
+        {
+            var presence = JsonSerializer.Deserialize<Presence>(value.ToString());
+            return presence == null || string.IsNullOrEmpty(presence.Uid) ? null : presence;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public void Unpublish(string uid)
+    {
+        lock (GateFor(uid))
+        {
+            UnpublishExclusive(uid);
+        }
+    }
+
+    private void UnpublishExclusive(string uid)
     {
         try
         {
@@ -161,6 +224,27 @@ public sealed class RedisPresenceStore : IDiscoveryPresenceStore
         }
 
         return null;
+    }
+
+    public bool AcceptsRequests(string uid)
+    {
+        try
+        {
+            foreach (var member in _db.SetMembers(KeyForUidSet(uid)).Take(MaxPreviousHashes))
+            {
+                var hash = (string?)member;
+                if (string.IsNullOrEmpty(hash)) continue;
+                var presence = ReadPresence(_db.StringGet(KeyForHash(hash)));
+                if (presence != null && string.Equals(presence.Uid, uid, StringComparison.Ordinal))
+                    return presence.AllowRequests;
+            }
+        }
+        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        {
+            _logger.LogWarning(ex, "RedisPresenceStore: request permission lookup failed");
+        }
+
+        return false;
     }
 
     private sealed record TokenInfo(string TargetUid, string RequesterUid);

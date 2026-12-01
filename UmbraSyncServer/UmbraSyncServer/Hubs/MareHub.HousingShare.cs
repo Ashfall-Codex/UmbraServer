@@ -7,6 +7,7 @@ using UmbraSync.API.Dto.HousingShare;
 using MareSynchronosServer.Utils;
 using MareSynchronosShared.Models;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace MareSynchronosServer.Hubs;
@@ -18,12 +19,18 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto.ShareId));
 
-        var normalizedUsers = dto.AllowedIndividuals
+        if (!HousingSharePayloadValidator.IsValid(dto.ShareId, dto.CipherData, dto.Nonce, dto.Salt, dto.Tag))
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(dto.ShareId, "payload refuse"));
+            throw new HubException("Housing share payload rejected");
+        }
+
+        var normalizedUsers = (dto.AllowedIndividuals ?? [])
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Select(NormalizeUid)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var normalizedGroups = dto.AllowedSyncshells
+        var normalizedGroups = (dto.AllowedSyncshells ?? [])
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Select(NormalizeGroup)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -102,7 +109,19 @@ public partial class MareHub
 
         if (share == null) return null;
 
+        if (!HousingSharePayloadValidator.IsValid(share))
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(shareId, "payload invalide"));
+            return null;
+        }
+
         bool isOwner = string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal);
+        if (!isOwner)
+        {
+            var bannedOwners = await GetBannedHousingShareOwnersAsync([share.OwnerUID]).ConfigureAwait(false);
+            if (bannedOwners.Contains(share.OwnerUID)) return null;
+        }
+
         if (!isOwner && HousingShareHasAccessRestrictions(share))
         {
             var userGroups = await DbContext.GroupPairs.AsNoTracking()
@@ -165,10 +184,14 @@ public partial class MareHub
             .Select(p => p.GroupGID.ToUpperInvariant())
             .ToListAsync().ConfigureAwait(false);
 
+        var bannedOwners = await GetBannedHousingShareOwnersAsync(shares.Select(s => s.OwnerUID)).ConfigureAwait(false);
+
         var accessible = shares.Where(s =>
         {
+            if (!HousingSharePayloadValidator.IsValid(s)) return false;
             bool isOwner = string.Equals(s.OwnerUID, UserUID, StringComparison.Ordinal);
             if (isOwner) return true;
+            if (bannedOwners.Contains(s.OwnerUID)) return false;
             if (!HousingShareHasAccessRestrictions(s)) return true;
             return HousingShareAccessibleToUser(s, userGroups);
         }).ToList();
@@ -265,6 +288,23 @@ public partial class MareHub
             AllowedIndividuals = share.AllowedIndividuals.Select(i => i.AllowedIndividualUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
             AllowedSyncshells = share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
         };
+    }
+
+    private async Task<HashSet<string>> GetBannedHousingShareOwnersAsync(IEnumerable<string> ownerUids)
+    {
+        var uids = ownerUids.Where(u => !string.IsNullOrEmpty(u)).Distinct(StringComparer.Ordinal).ToList();
+        if (uids.Count == 0) return new HashSet<string>(StringComparer.Ordinal);
+
+        var auth = DbContext.Auth.AsNoTracking();
+        var banned = await auth
+            .Where(a => uids.Contains(a.UserUID)
+                && auth.Any(o => o.IsBanned
+                    && (o.UserUID == (a.PrimaryUserUID ?? a.UserUID)
+                        || o.PrimaryUserUID == (a.PrimaryUserUID ?? a.UserUID))))
+            .Select(a => a.UserUID)
+            .ToListAsync().ConfigureAwait(false);
+
+        return banned.ToHashSet(StringComparer.Ordinal);
     }
 
     private static bool HousingShareHasAccessRestrictions(HousingShare share)

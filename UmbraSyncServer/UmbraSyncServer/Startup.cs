@@ -159,6 +159,7 @@ public class Startup
 
             hubOptions.AddFilter<SignalRLimitFilter>();
             hubOptions.AddFilter<ConcurrencyFilter>();
+            hubOptions.AddFilter<SessionGuardFilter>();
         }).AddMessagePackProtocol(opt =>
         {
             opt.SerializerOptions = MessagePackSerializerOptions.Standard
@@ -223,7 +224,7 @@ public class Startup
                 options.TokenValidationParameters = new()
                 {
                     ValidateIssuer = false,
-                    ValidateLifetime = false,
+                    ValidateLifetime = config.GetValueOrDefault(nameof(MareConfigurationBase.ValidateJwtLifetime), false),
                     ValidateAudience = false,
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(config.GetValue<string>(nameof(MareConfigurationBase.Jwt)))),
@@ -369,6 +370,7 @@ public class Startup
         logger.LogInformation("Running Configure");
 
         var config = app.ApplicationServices.GetRequiredService<IConfigurationService<MareConfigurationBase>>();
+        logger.LogInformation("JWT lifetime validation enabled: {enabled}", config.GetValueOrDefault(nameof(MareConfigurationBase.ValidateJwtLifetime), false));
 
         // Respect X-Forwarded-* headers from reverse proxies (required for correct scheme/host)
         app.UseForwardedHeaders(new ForwardedHeadersOptions

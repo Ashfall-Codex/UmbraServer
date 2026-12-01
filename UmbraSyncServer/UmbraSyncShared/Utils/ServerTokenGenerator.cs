@@ -10,23 +10,14 @@ namespace MareSynchronosShared.Utils;
 
 public class ServerTokenGenerator
 {
+    private static readonly TimeSpan RenewalMargin = TimeSpan.FromMinutes(5);
+
     private readonly IOptionsMonitor<MareConfigurationBase> _configuration;
     private readonly ILogger<ServerTokenGenerator> _logger;
-
-    private Dictionary<string, string> _tokenDictionary { get; set; } = new(StringComparer.Ordinal);
-    public string Token
-    {
-        get
-        {
-            var currentJwt = _configuration.CurrentValue.Jwt;
-            if (_tokenDictionary.TryGetValue(currentJwt, out var token))
-            {
-                return token;
-            }
-
-            return GenerateToken();
-        }
-    }
+    private readonly object _tokenLock = new();
+    private string _signingKey = string.Empty;
+    private string _token = string.Empty;
+    private DateTime _renewAtUtc = DateTime.MinValue;
 
     public ServerTokenGenerator(IOptionsMonitor<MareConfigurationBase> configuration, ILogger<ServerTokenGenerator> logger)
     {
@@ -34,28 +25,49 @@ public class ServerTokenGenerator
         _logger = logger;
     }
 
-    private string GenerateToken()
+    public string Token
     {
-        var signingKey = _configuration.CurrentValue.Jwt;
-        var authSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(signingKey));
+        get
+        {
+            MareConfigurationBase configuration = _configuration.CurrentValue;
+            DateTime now = DateTime.UtcNow;
+            lock (_tokenLock)
+            {
+                if (now < _renewAtUtc && string.Equals(_signingKey, configuration.Jwt, StringComparison.Ordinal))
+                    return _token;
 
-        var token = new SecurityTokenDescriptor()
+                return GenerateToken(configuration, now);
+            }
+        }
+    }
+
+    private string GenerateToken(MareConfigurationBase configuration, DateTime now)
+    {
+        TimeSpan lifetime = JwtPolicy.Lifetime(configuration.JwtLifetimeMinutes);
+        TimeSpan half = lifetime / 2;
+        TimeSpan margin = half < RenewalMargin ? half : RenewalMargin;
+        var authSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(configuration.Jwt));
+
+        var descriptor = new SecurityTokenDescriptor()
         {
             Subject = new ClaimsIdentity(new List<Claim>()
             {
-                new Claim(MareClaimTypes.Uid, _configuration.CurrentValue.ShardName),
+                new Claim(MareClaimTypes.Uid, configuration.ShardName),
                 new Claim(MareClaimTypes.Internal, "true"),
             }),
+            IssuedAt = now,
+            NotBefore = now,
+            Expires = now + lifetime,
             SigningCredentials = new SigningCredentials(authSigningKey, SecurityAlgorithms.HmacSha256Signature),
         };
 
         var handler = new JwtSecurityTokenHandler();
-        var rawData = handler.CreateJwtSecurityToken(token).RawData;
-
-        _tokenDictionary[signingKey] = rawData;
+        _token = handler.CreateJwtSecurityToken(descriptor).RawData;
+        _signingKey = configuration.Jwt;
+        _renewAtUtc = now + lifetime - margin;
 
         _logger.LogInformation("Generated Token");
 
-        return rawData;
+        return _token;
     }
 }
