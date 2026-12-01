@@ -219,6 +219,9 @@ public partial class MareHub
     [Authorize(Policy = "Identified")]
     public async Task<CharaDataFullDto?> CharaDataUpdate(CharaDataUpdateDto updateDto)
     {
+        if (updateDto == null || string.IsNullOrEmpty(updateDto.Id))
+            return null;
+
         var charaData = await DbContext.CharaData
             .Include(u => u.Files)
             .Include(u => u.OriginalFiles)
@@ -235,6 +238,7 @@ public partial class MareHub
             return null;
 
         bool anyChanges = false;
+        int removedEntries = 0;
 
         if (updateDto.Description != null)
         {
@@ -346,13 +350,15 @@ public partial class MareHub
 
         if (updateDto.FileGamePaths != null)
         {
+            var safeFiles = GamePathPolicy.SafeFiles(updateDto.FileGamePaths);
+            removedEntries += updateDto.FileGamePaths.Count - safeFiles.Count;
             var originalFiles = charaData.OriginalFiles.ToList();
             charaData.OriginalFiles.Clear();
             DbContext.RemoveRange(originalFiles);
             var files = charaData.Files.ToList();
             charaData.Files.Clear();
             DbContext.RemoveRange(files);
-            foreach (var file in updateDto.FileGamePaths)
+            foreach (var file in safeFiles)
             {
                 charaData.Files.Add(new CharaDataFile()
                 {
@@ -374,10 +380,12 @@ public partial class MareHub
 
         if (updateDto.FileSwaps != null)
         {
+            var safeSwaps = GamePathPolicy.SafeSwaps(updateDto.FileSwaps);
+            removedEntries += updateDto.FileSwaps.Count - safeSwaps.Count;
             var fileSwaps = charaData.FileSwaps.ToList();
             charaData.FileSwaps.Clear();
             DbContext.RemoveRange(fileSwaps);
-            foreach (var file in updateDto.FileSwaps)
+            foreach (var file in safeSwaps)
             {
                 charaData.FileSwaps.Add(new CharaDataFileSwap()
                 {
@@ -450,6 +458,13 @@ public partial class MareHub
             _logger.LogCallInfo(MareHubLogger.Args("SUCCESS", anyChanges));
         }
 
+        if (removedEntries > 0)
+        {
+            _logger.LogCallWarning(MareHubLogger.Args("Invalid Data", updateDto.Id, "removed", removedEntries));
+            await Clients.Caller.Client_ReceiveServerMessage(UmbraSync.API.Data.Enum.MessageSeverity.Warning,
+                $"{removedEntries} entrée(s) de mod invalide(s) ont été retirées de vos données de personnage (chemin ou hash non conforme). Le reste a bien été enregistré.").ConfigureAwait(false);
+        }
+
         return GetCharaDataFullDto(charaData);
     }
 
@@ -477,9 +492,9 @@ public partial class MareHub
         {
             CustomizeData = charaData.CustomizeData,
             Description = charaData.Description,
-            FileGamePaths = charaData.Files.Select(k => new GamePathEntry(k.FileCacheHash, k.GamePath)).ToList(),
+            FileGamePaths = GamePathPolicy.SafeFiles(charaData.Files.Select(k => new GamePathEntry(k.FileCacheHash, k.GamePath))),
             GlamourerData = charaData.GlamourerData,
-            FileSwaps = charaData.FileSwaps.Select(k => new GamePathEntry(k.FilePath, k.GamePath)).ToList(),
+            FileSwaps = GamePathPolicy.SafeSwaps(charaData.FileSwaps.Select(k => new GamePathEntry(k.FilePath, k.GamePath))),
             ManipulationData = charaData.ManipulationData,
         };
     }

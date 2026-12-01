@@ -127,12 +127,32 @@ public partial class MareHub
     public async Task GposeLobbyPushCharacterData(CharaDataDownloadDto charaDataDownloadDto)
     {
         _logger.LogCallInfo();
+        if (charaDataDownloadDto == null)
+            return;
+
         var lobbyId = await GetUserGposeLobby().ConfigureAwait(false);
         if (string.IsNullOrEmpty(lobbyId))
             return;
 
+        var files = GamePathPolicy.SafeFiles(charaDataDownloadDto.FileGamePaths);
+        var swaps = GamePathPolicy.SafeSwaps(charaDataDownloadDto.FileSwaps);
+        int removed = (charaDataDownloadDto.FileGamePaths?.Count ?? 0) - files.Count
+            + (charaDataDownloadDto.FileSwaps?.Count ?? 0) - swaps.Count;
+        if (removed > 0)
+            _logger.LogCallWarning(MareHubLogger.Args("Invalid Data", "removed", removed));
+
+        var sanitized = charaDataDownloadDto with
+        {
+            Uploader = new UserData(UserUID),
+            GlamourerData = charaDataDownloadDto.GlamourerData ?? string.Empty,
+            CustomizeData = charaDataDownloadDto.CustomizeData ?? string.Empty,
+            ManipulationData = charaDataDownloadDto.ManipulationData ?? string.Empty,
+            FileGamePaths = files,
+            FileSwaps = swaps,
+        };
+
         var lobbyUsers = await GetUsersInLobby(lobbyId).ConfigureAwait(false);
-        await Clients.Users(lobbyUsers).Client_GposeLobbyPushCharacterData(charaDataDownloadDto).ConfigureAwait(false);
+        await Clients.Users(lobbyUsers).Client_GposeLobbyPushCharacterData(sanitized).ConfigureAwait(false);
     }
 
     [Authorize(Policy = "Identified")]
