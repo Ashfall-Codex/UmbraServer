@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using MareSynchronosAuthService.Authentication;
+﻿using MareSynchronosAuthService.Authentication;
 using MareSynchronosShared.Data;
 using MareSynchronosShared.Metrics;
 using MareSynchronosShared.Services;
@@ -14,7 +13,7 @@ public class SecretKeyAuthenticatorService
     private readonly MareDbContext _mareDbContext;
     private readonly IConfigurationService<AuthServiceConfiguration> _configurationService;
     private readonly ILogger<SecretKeyAuthenticatorService> _logger;
-    private readonly ConcurrentDictionary<string, SecretKeyFailedAuthorization> _failedAuthorizations = new(StringComparer.Ordinal);
+    private static readonly IpAttemptLimiter FailedAuthorizations = new();
 
     public SecretKeyAuthenticatorService(MareMetrics metrics, MareDbContext mareDbContext,
         IConfigurationService<AuthServiceConfiguration> configuration, ILogger<SecretKeyAuthenticatorService> logger)
@@ -29,41 +28,34 @@ public class SecretKeyAuthenticatorService
     {
         _metrics.IncCounter(MetricsAPI.CounterAuthenticationRequests);
 
-        if (_failedAuthorizations.TryGetValue(ip, out var existingFailedAuthorization)
-            && existingFailedAuthorization.FailedAttempts > _configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.FailedAuthForTempBan), 5))
-        {
-            if (existingFailedAuthorization.ResetTask == null)
-            {
-                _logger.LogWarning("TempBan {ip} for authorization spam", ip);
-
-                existingFailedAuthorization.ResetTask = Task.Run(async () =>
-                {
-                    await Task.Delay(TimeSpan.FromMinutes(_configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.TempBanDurationInMinutes), 5))).ConfigureAwait(false);
-
-                }).ContinueWith((t) =>
-                {
-                    _failedAuthorizations.Remove(ip, out _);
-                });
-            }
-            return new(Success: false, Uid: null, TempBan: true, Alias: null, Permaban: false);
-        }
-
         var authReply = await _mareDbContext.Auth.Include(a => a.User).AsNoTracking()
             .SingleOrDefaultAsync(u => u.HashedKey == hashedSecretKey).ConfigureAwait(false);
 
-        SecretKeyAuthReply reply = new(authReply != null, authReply?.UserUID, authReply?.User?.Alias ?? string.Empty, TempBan: false, authReply?.IsBanned ?? false);
+        if (authReply == null)
+        {
+            if (FailedAuthorizations.Count(ip) > GetFailedAuthLimit())
+            {
+                return new(Success: false, Uid: null, TempBan: true, Alias: null, Permaban: false);
+            }
 
-        if (reply.Success)
-        {
-            _metrics.IncCounter(MetricsAPI.CounterAuthenticationSuccesses);
-        }
-        else
-        {
             return AuthenticationFailure(ip);
         }
 
-        return reply;
+        bool banned = authReply.IsBanned;
+        if (!banned)
+        {
+            string root = authReply.PrimaryUserUID ?? authReply.UserUID;
+            banned = await _mareDbContext.Auth.AsNoTracking()
+                .AnyAsync(a => a.IsBanned && (a.UserUID == root || a.PrimaryUserUID == root)).ConfigureAwait(false);
+        }
+
+        _metrics.IncCounter(MetricsAPI.CounterAuthenticationSuccesses);
+
+        return new(true, authReply.UserUID, authReply.User?.Alias ?? string.Empty, TempBan: false, banned);
     }
+
+    private int GetFailedAuthLimit()
+        => Math.Max(0, _configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.FailedAuthForTempBan), 5));
 
     private SecretKeyAuthReply AuthenticationFailure(string ip)
     {
@@ -73,13 +65,12 @@ public class SecretKeyAuthenticatorService
         var whitelisted = _configurationService.GetValueOrDefault<ICollection<string>>(nameof(AuthServiceConfiguration.WhitelistedIps), Array.Empty<string>());
         if (!whitelisted.Any(w => ip.Contains(w, StringComparison.OrdinalIgnoreCase)))
         {
-            if (_failedAuthorizations.TryGetValue(ip, out var auth))
+            int limit = GetFailedAuthLimit();
+            var duration = TimeSpan.FromMinutes(_configurationService.GetValueOrDefault(nameof(AuthServiceConfiguration.TempBanDurationInMinutes), 5));
+            if (FailedAuthorizations.Increment(ip, duration) == limit + 1)
             {
-                auth.IncreaseFailedAttempts();
-            }
-            else
-            {
-                _failedAuthorizations[ip] = new SecretKeyFailedAuthorization();
+                _logger.LogWarning("TempBan {ip} for authorization spam", ip);
+                FailedAuthorizations.Extend(ip, duration);
             }
         }
 

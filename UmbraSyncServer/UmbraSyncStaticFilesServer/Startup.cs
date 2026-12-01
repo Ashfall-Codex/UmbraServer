@@ -219,7 +219,7 @@ public class Startup
                 o.TokenValidationParameters = new()
                 {
                     ValidateIssuer = false,
-                    ValidateLifetime = false,
+                    ValidateLifetime = s.GetValueOrDefault(nameof(MareConfigurationBase.ValidateJwtLifetime), false),
                     ValidateAudience = false,
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(s.GetValue<string>(nameof(MareConfigurationBase.Jwt))))
@@ -249,6 +249,7 @@ public class Startup
         app.UseRouting();
 
         var config = app.ApplicationServices.GetRequiredService<IConfigurationService<MareConfigurationBase>>();
+        _logger.LogInformation("JWT lifetime validation enabled: {enabled}", config.GetValueOrDefault(nameof(MareConfigurationBase.ValidateJwtLifetime), false));
 
         var metricServer = new KestrelMetricServer(config.GetValueOrDefault<int>(nameof(MareConfigurationBase.MetricsPort), 4981));
         metricServer.Start();

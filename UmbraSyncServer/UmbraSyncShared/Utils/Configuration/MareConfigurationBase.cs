@@ -16,6 +16,8 @@ public class MareConfigurationBase : IMareConfiguration
     [SensitiveConfiguration]
     public string RedisConnectionString { get; set; } = string.Empty;
     public string ShardName { get; set; } = string.Empty;
+    public int JwtLifetimeMinutes { get; set; } = 60;
+    public bool ValidateJwtLifetime { get; set; } = false;
 
     public T GetValue<T>(string key)
     {
@@ -49,6 +51,8 @@ public class MareConfigurationBase : IMareConfiguration
         sb.AppendLine($"{nameof(RedisConnectionString)} => ***");
         sb.AppendLine($"{nameof(ShardName)} => {ShardName}");
         sb.AppendLine($"{nameof(DbContextPoolSize)} => {DbContextPoolSize}");
+        sb.AppendLine($"{nameof(JwtLifetimeMinutes)} => {JwtLifetimeMinutes}");
+        sb.AppendLine($"{nameof(ValidateJwtLifetime)} => {ValidateJwtLifetime}");
         return sb.ToString();
     }
 }
