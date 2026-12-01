@@ -164,6 +164,9 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
                 return Bc7ConversionState.Skipped;
             }
 
+            long maxSourceBytes = BoundedStreamCopy.ToByteLimit(
+                _config.GetValueOrDefault(nameof(StaticFilesServerConfiguration.Bc7ConversionMaxSourceSizeMiB), 384));
+
             byte[] rawTex;
             await ioGate.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -172,7 +175,7 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
                          ?? FilePathUtil.GetFileInfoForHash(hotDir, sourceHash);
                 if (fi != null)
                 {
-                    rawTex = DecompressLz4(fi.FullName);
+                    rawTex = DecompressLz4(fi.FullName, maxSourceBytes, ct);
                 }
                 else
                 {
@@ -192,7 +195,7 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
                         await SetStateAsync(db, sourceHash, Bc7ConversionState.Failed, null, ct).ConfigureAwait(false);
                         return Bc7ConversionState.Failed;
                     }
-                    rawTex = DecompressLz4Bytes(lz4);
+                    rawTex = DecompressLz4Bytes(lz4, maxSourceBytes, ct);
                 }
             }
             finally
@@ -298,6 +301,19 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
         {
             return Bc7ConversionState.Failed;
         }
+        catch (BoundedStreamCopy.LimitExceededException ex)
+        {
+            _logger.LogWarning("BC7: source {Hash} skipped, decompressed size exceeds {Limit} bytes", sourceHash, ex.LimitBytes);
+            try
+            {
+                await SetStateAsync(db, sourceHash, Bc7ConversionState.Skipped, null, ct).ConfigureAwait(false);
+            }
+            catch (Exception stateEx)
+            {
+                _logger.LogWarning(stateEx, "BC7: could not mark {Hash} as skipped", sourceHash);
+            }
+            return Bc7ConversionState.Skipped;
+        }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "BC7: conversion failed for {Hash}", sourceHash);
@@ -317,22 +333,18 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
             .ConfigureAwait(false);
     }
 
-    private static byte[] DecompressLz4(string path)
+    private static byte[] DecompressLz4(string path, long maxBytes, CancellationToken ct)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var dec = LZ4Stream.Decode(fs, extraMemory: 0, leaveOpen: false);
-        using var ms = new MemoryStream();
-        dec.CopyTo(ms);
-        return ms.ToArray();
+        return BoundedStreamCopy.ReadToArray(dec, maxBytes, ct);
     }
 
-    private static byte[] DecompressLz4Bytes(byte[] compressed)
+    private static byte[] DecompressLz4Bytes(byte[] compressed, long maxBytes, CancellationToken ct)
     {
         using var src = new MemoryStream(compressed);
         using var dec = LZ4Stream.Decode(src, extraMemory: 0, leaveOpen: false);
-        using var ms = new MemoryStream();
-        dec.CopyTo(ms);
-        return ms.ToArray();
+        return BoundedStreamCopy.ReadToArray(dec, maxBytes, ct);
     }
 
     private static byte[] CompressLz4(byte[] data)
