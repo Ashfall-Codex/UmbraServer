@@ -11,10 +11,12 @@ public partial class MareHub
     [Authorize(Policy = "Identified")]
     public async Task<WildRpAnnouncementDto?> WildRpAnnounce(WildRpAnnounceRequestDto request)
     {
-        _logger.LogCallInfo(MareHubLogger.Args(request.WorldId, request.TerritoryId));
+        _logger.LogCallInfo(MareHubLogger.Args(request?.WorldId, request?.TerritoryId));
 
-        if (request.WorldId == 0 || request.TerritoryId == 0)
+        if (request == null || request.WorldId == 0 || request.TerritoryId == 0)
             return null;
+
+        var rpProfileId = await ResolveOwnWildRpProfileIdAsync(request.RpProfileId).ConfigureAwait(false);
 
         var message = request.Message?.Trim();
         if (message != null && message.Length > 200)
@@ -40,7 +42,7 @@ public partial class MareHub
             WardId = request.WardId is > 0 ? request.WardId : null,
             CharacterName = characterName,
             Message = message,
-            RpProfileId = request.RpProfileId,
+            RpProfileId = rpProfileId,
             CreatedAtUtc = now,
             ExpiresAtUtc = now.AddHours(2)
         };
@@ -57,6 +59,26 @@ public partial class MareHub
 
         _logger.LogCallInfo(MareHubLogger.Args(announcement.Id, "Announced"));
         return result?.ToWildRpAnnouncementDto(forOwner: true);
+    }
+
+    private async Task<int?> ResolveOwnWildRpProfileIdAsync(int? requestedId)
+    {
+        if (requestedId is not { } id) return null;
+
+        var ownerUid = await DbContext.CharacterRpProfiles.AsNoTracking()
+            .Where(p => p.Id == id)
+            .Select(p => p.UserUID)
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+
+        if (string.Equals(ownerUid, UserUID, StringComparison.Ordinal)) return id;
+
+        if (ownerUid == null)
+            _logger.LogCallInfo(MareHubLogger.Args(id, "fiche RP introuvable"), nameof(WildRpAnnounce));
+        else
+            _logger.LogCallWarning(MareHubLogger.Args(id, "fiche RP d'un tiers"), nameof(WildRpAnnounce));
+
+        return null;
     }
 
     [Authorize(Policy = "Identified")]
@@ -80,6 +102,8 @@ public partial class MareHub
     [Authorize(Policy = "Identified")]
     public async Task<WildRpListResponseDto> WildRpList(WildRpListRequestDto request)
     {
+        request ??= new WildRpListRequestDto();
+
         _logger.LogCallInfo(MareHubLogger.Args(request.WorldId, request.Page));
 
         var now = DateTime.UtcNow;

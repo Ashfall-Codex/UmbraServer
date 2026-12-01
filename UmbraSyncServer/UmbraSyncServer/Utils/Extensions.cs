@@ -189,8 +189,12 @@ namespace MareSynchronosServer.Utils
 
         public static WildRpAnnouncementDto ToWildRpAnnouncementDto(this WildRpAnnouncement announcement, bool forOwner = false)
         {
+            var rpProfile = announcement.RpProfile;
+            if (rpProfile != null && !string.Equals(rpProfile.UserUID, announcement.UserUID, StringComparison.Ordinal))
+                rpProfile = null;
             // Un profil RP masqué par son propriétaire n'apparaît pas dans l'annonce vue par les autres.
-            var rpProfile = forOwner || announcement.RpProfile is not { Visibility: RpProfileVisibility.Hidden } ? announcement.RpProfile : null;
+            if (!forOwner && rpProfile is { Visibility: RpProfileVisibility.Hidden })
+                rpProfile = null;
 
             return new WildRpAnnouncementDto
             {
