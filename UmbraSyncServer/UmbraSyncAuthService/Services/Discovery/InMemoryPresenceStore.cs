@@ -5,7 +5,9 @@ namespace MareSynchronosAuthService.Services.Discovery;
 public sealed class InMemoryPresenceStore : IDiscoveryPresenceStore
 {
     private readonly ConcurrentDictionary<string, (string Uid, DateTimeOffset ExpiresAt, string? DisplayName, bool AllowRequests)> _presence = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _hashByUid = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (string TargetUid, string RequesterUid, DateTimeOffset ExpiresAt)> _tokens = new(StringComparer.Ordinal);
+    private readonly Lock _writeLock = new();
     private readonly TimeSpan _presenceTtl;
     private readonly TimeSpan _tokenTtl;
     private readonly Timer _cleanupTimer;
@@ -25,35 +27,65 @@ public sealed class InMemoryPresenceStore : IDiscoveryPresenceStore
     private void Cleanup()
     {
         var now = DateTimeOffset.UtcNow;
-        foreach (var kv in _presence.ToArray())
+        lock (_writeLock)
         {
-            if (kv.Value.ExpiresAt <= now) _presence.TryRemove(kv.Key, out _);
+            foreach (var kv in _presence.ToArray())
+            {
+                if (kv.Value.ExpiresAt > now) continue;
+                _presence.TryRemove(kv.Key, out _);
+                _hashByUid.TryRemove(new KeyValuePair<string, string>(kv.Value.Uid, kv.Key));
+            }
         }
+
         foreach (var kv in _tokens.ToArray())
         {
             if (kv.Value.ExpiresAt <= now) _tokens.TryRemove(kv.Key, out _);
         }
     }
 
-    public void Publish(string uid, IEnumerable<string> hashes, string? displayName = null, bool allowRequests = true)
+    public PresencePublishResult Publish(string uid, string hash, string? displayName, bool allowRequests)
     {
-        var exp = DateTimeOffset.UtcNow.Add(_presenceTtl);
-        foreach (var h in hashes.Distinct(StringComparer.Ordinal))
+        var now = DateTimeOffset.UtcNow;
+        lock (_writeLock)
         {
-            _presence[h] = (uid, exp, displayName, allowRequests);
+            if (_presence.TryGetValue(hash, out var current) && !string.Equals(current.Uid, uid, StringComparison.Ordinal))
+            {
+                if (current.ExpiresAt > now) return PresencePublishResult.HeldByAnotherUid;
+                _hashByUid.TryRemove(new KeyValuePair<string, string>(current.Uid, hash));
+            }
+
+            if (_hashByUid.TryGetValue(uid, out var previous) && !string.Equals(previous, hash, StringComparison.Ordinal))
+                RemoveOwned(previous, uid);
+
+            _presence[hash] = (uid, now.Add(_presenceTtl), displayName, allowRequests);
+            _hashByUid[uid] = hash;
+            return PresencePublishResult.Stored;
         }
     }
 
     public void Unpublish(string uid)
     {
         // Remove all presence hashes owned by this uid
-        foreach (var kv in _presence.ToArray())
+        lock (_writeLock)
         {
-            if (string.Equals(kv.Value.Uid, uid, StringComparison.Ordinal))
-            {
-                _presence.TryRemove(kv.Key, out _);
-            }
+            if (_hashByUid.TryRemove(uid, out var hash))
+                RemoveOwned(hash, uid);
         }
+    }
+
+    private void RemoveOwned(string hash, string uid)
+    {
+        if (_presence.TryGetValue(hash, out var entry) && string.Equals(entry.Uid, uid, StringComparison.Ordinal))
+            _presence.TryRemove(hash, out _);
+    }
+
+    private bool TryGetOwn(string uid, out (string Uid, DateTimeOffset ExpiresAt, string? DisplayName, bool AllowRequests) entry)
+    {
+        entry = default;
+        return _hashByUid.TryGetValue(uid, out var hash)
+            && _presence.TryGetValue(hash, out entry)
+            && string.Equals(entry.Uid, uid, StringComparison.Ordinal)
+            && entry.ExpiresAt > DateTimeOffset.UtcNow;
     }
 
     // Seule la publication du joueur lui-même prolonge sa présence : interroger quelqu'un ne le garde pas découvrable.
@@ -88,14 +120,11 @@ public sealed class InMemoryPresenceStore : IDiscoveryPresenceStore
 
     public string? GetPublishedDisplayName(string uid)
     {
-        var now = DateTimeOffset.UtcNow;
-        foreach (var kv in _presence)
-        {
-            if (string.Equals(kv.Value.Uid, uid, StringComparison.Ordinal) && kv.Value.ExpiresAt > now && !string.IsNullOrWhiteSpace(kv.Value.DisplayName))
-                return kv.Value.DisplayName;
-        }
+        return TryGetOwn(uid, out var entry) && !string.IsNullOrWhiteSpace(entry.DisplayName) ? entry.DisplayName : null;
+    }
 
-        return null;
+    public bool AcceptsRequests(string uid)
+    {
+        return TryGetOwn(uid, out var entry) && entry.AllowRequests;
     }
 }
-
