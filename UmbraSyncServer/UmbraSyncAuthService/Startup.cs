@@ -37,10 +37,7 @@ public class Startup
         var config = app.ApplicationServices.GetRequiredService<IConfigurationService<MareConfigurationBase>>();
 
         // Respect X-Forwarded-* headers from the reverse proxy so generated links use the public scheme/host
-        app.UseForwardedHeaders(new ForwardedHeadersOptions
-        {
-            ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost | ForwardedHeaders.XForwardedFor
-        });
+        app.UseForwardedHeaders(ProxyForwarding.CreateOptions());
 
         app.UseRouting();
 
