@@ -1,14 +1,14 @@
 # Images linux/arm64 de server, auth et files pour l'environnement de dev sur Mac Apple Silicon.
-# Déclenché par un push sur apple-arm-support (ou par la synchro depuis main). Le Mac de pré-prod interroge GHCR et déploie
+# Déclenché par un push sur pre-prod (ou par la synchro depuis main). Le Mac de pré-prod interroge GHCR et déploie
 # (deploy/apple-container/dev-container.sh update, lancé par launchd).
 #
-# Tags publiés : ghcr.io/ashfall-codex/umbra-<service>:apple-arm-support et :sha-<7 caractères>.
+# Tags publiés : ghcr.io/ashfall-codex/umbra-<service>:pre-prod et :sha-<7 caractères>.
 # La compilation .NET tourne en x64 et vise arm64 (voir le Dockerfile) : aucune émulation.
 name: Images Apple Silicon
 
 on:
   push:
-    branches: [apple-arm-support]
+    branches: [pre-prod]
   workflow_dispatch:
 
 permissions:
@@ -63,7 +63,7 @@ jobs:
           push: true
           provenance: false
           tags: |
-            ${{ steps.meta.outputs.image }}:apple-arm-support
+            ${{ steps.meta.outputs.image }}:pre-prod
             ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
