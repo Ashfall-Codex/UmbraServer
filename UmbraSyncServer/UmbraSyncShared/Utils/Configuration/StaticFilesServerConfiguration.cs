@@ -46,7 +46,7 @@ public class StaticFilesServerConfiguration : MareConfigurationBase
     public int Bc7ConversionEncodeConcurrency { get; set; } = 2;
     public int Bc7ConversionMaxSourceSizeMiB { get; set; } = 384;
 
-    public int MaxDecompressedFileSizeMiB { get; set; } = 512;
+    public int MaxDecompressedFileSizeMiB { get; set; } = 1850;
 
     public bool ScalewayEnabled { get; set; } = false;
     [SensitiveConfiguration]

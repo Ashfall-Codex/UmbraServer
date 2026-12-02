@@ -411,6 +411,11 @@ public class ServerFilesController : ControllerBase
             _logger.LogWarning("Upload of {hash} rejected: decompressed size exceeds {limit} bytes", hash, e.LimitBytes);
             return StatusCode(StatusCodes.Status413PayloadTooLarge);
         }
+        catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            _logger.LogWarning("Upload of {hash} rejected: request body exceeds the size limit", hash);
+            return StatusCode(StatusCodes.Status413PayloadTooLarge);
+        }
         catch (Exception e)
         {
             _logger.LogError(e, "Error during file upload");
