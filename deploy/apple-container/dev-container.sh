@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Environnement de dev UmbraSync sur Mac Apple Silicon avec apple/container (une micro-VM par conteneur).
 # Ce script remplace Compose : il ordonne le démarrage, et se met à jour tout seul depuis la branche
-# apple-arm-support (images publiées sur GHCR par .github/workflows/apple-arm-images.yml).
+# pre-prod (images publiées sur GHCR par .github/workflows/apple-arm-images.yml).
 #
 # Usage : ./dev-container.sh <commande>
 #   setup               une fois : domaine DNS .test (sudo), service container, .env
@@ -47,7 +47,7 @@ load_env() {
   APP_ROOT="$UMBRA_ROOT/container"
   IMAGE_SOURCE="${IMAGE_SOURCE:-ghcr}"
   IMAGE_REPO="${IMAGE_REPO:-ghcr.io/ashfall-codex}"
-  BRANCH="${BRANCH:-apple-arm-support}"
+  BRANCH="${BRANCH:-pre-prod}"
   mkdir -p "$STATE"
 }
 
@@ -277,7 +277,7 @@ EOF
 # Source des images : ghcr (publiées par GitHub Actions) ou local (./dev-container.sh build)
 IMAGE_SOURCE=ghcr
 IMAGE_REPO=ghcr.io/ashfall-codex
-BRANCH=apple-arm-support
+BRANCH=pre-prod
 UMBRA_ROOT=/Volumes/UmbraDev
 EOF
     chmod 600 "$DIR/.env"

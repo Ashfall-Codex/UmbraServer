@@ -20,7 +20,7 @@ les secrets dans `.env` (non versionné).
 
 ```
 push sur main
-   └─ « Synchro main → apple-arm-support » : fusion par l'API GitHub (commit signé par GitHub)
+   └─ « Synchro main → pre-prod » : fusion par l'API GitHub (commit signé par GitHub)
         └─ « Images Apple Silicon » : linux/arm64 → ghcr.io/ashfall-codex/umbra-{server,auth,files}:sha-xxxxxxx
              └─ Mac (agent launchd, toutes les 2 min) : git fetch, attend les trois images du commit,
                 avance la branche, recrée server, auth, files et nginx
@@ -29,8 +29,8 @@ push sur main
 Comptez 2 à 5 minutes entre le push et la pile à jour. La prod reste manuelle (`./deploy.sh` sur `main`) :
 on pousse, on teste en pré-prod, puis on déploie.
 
-- Un push direct sur `apple-arm-support` (outillage, essai qui n'ira pas dans `main`) suit le même chemin.
-- En cas de conflit entre `main` et `apple-arm-support`, la synchro échoue (notification GitHub) et rien
+- Un push direct sur `pre-prod` (outillage, essai qui n'ira pas dans `main`) suit le même chemin.
+- En cas de conflit entre `main` et `pre-prod`, la synchro échoue (notification GitHub) et rien
   n'est poussé : fusionner à la main avec `git merge -S main`.
 - Postgres, Redis et SeaweedFS ne sont jamais recréés par une mise à jour, et leurs volumes ne sont
   jamais touchés. Les migrations EF s'appliquent au démarrage de mare-server.
@@ -43,7 +43,7 @@ Prérequis : apple/container installé, macOS connecté en session graphique (co
 conseillée sur un Mac sans écran), volume APFS `/Volumes/UmbraDev`.
 
 ```
-git clone -b apple-arm-support --recurse-submodules https://github.com/Ashfall-Codex/UmbraServer.git /Volumes/UmbraDev/src/UmbraServer
+git clone -b pre-prod --recurse-submodules https://github.com/Ashfall-Codex/UmbraServer.git /Volumes/UmbraDev/src/UmbraServer
 cd /Volumes/UmbraDev/src/UmbraServer/deploy/apple-container
 ./dev-container.sh setup           # DNS .test (sudo), service container, .env
 nano .env                          # PUBLIC_HOST = nom par lequel les clients joignent le Mac
