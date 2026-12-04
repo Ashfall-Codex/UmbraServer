@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using System.Globalization;
 using System.Security.Cryptography;
+using MareSynchronosServer.Services;
 using MareSynchronosServer.Services.AutoDetect;
 
 namespace MareSynchronosServer.Hubs;
@@ -22,30 +23,9 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
-        var (userHasRights, group) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
-        if (!userHasRights) return;
-
-        var (userExists, groupPair) = await TryValidateUserInGroup(dto.Group.GID, dto.User.UID).ConfigureAwait(false);
-        if (!userExists) return;
-
-        if (groupPair.IsModerator || string.Equals(group.OwnerUID, dto.User.UID, StringComparison.Ordinal)) return;
-
-        var alias = string.IsNullOrEmpty(groupPair.GroupUser.Alias) ? "-" : groupPair.GroupUser.Alias;
-        var ban = new GroupBan()
-        {
-            BannedByUID = UserUID,
-            BannedReason = $"{reason} (Alias at time of ban: {alias})",
-            BannedOn = DateTime.UtcNow,
-            BannedUserUID = dto.User.UID,
-            GroupGID = dto.Group.GID,
-        };
-
-        DbContext.Add(ban);
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
-        await GroupRemoveUser(dto).ConfigureAwait(false);
-
-        _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
+        var status = await _groupAdmin.BanMemberAsync(dto.Group.GID, UserUID, dto.User.UID, reason).ConfigureAwait(false);
+        if (status == GroupAdminStatus.Ok)
+            _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
     }
 
     [Authorize(Policy = "Identified")]
@@ -53,22 +33,7 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
-        var (hasRights, group) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
-        if (!hasRights) return;
-
-        group.InvitesEnabled = !dto.Permissions.HasFlag(GroupPermissions.DisableInvites);
-        group.PreferDisableSounds = dto.Permissions.HasFlag(GroupPermissions.DisableSounds);
-        group.PreferDisableAnimations = dto.Permissions.HasFlag(GroupPermissions.DisableAnimations);
-        group.PreferDisableVFX = dto.Permissions.HasFlag(GroupPermissions.DisableVFX);
-        group.IsPaused = false;
-
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
-        var permissions = dto.Permissions;
-        permissions.SetPaused(false);
-        var groupPairs = DbContext.GroupPairs.Where(p => p.GroupGID == dto.Group.GID).Select(p => p.GroupUserUID).ToList();
-        _pairCacheService.InvalidateUsers(groupPairs);
-        await Clients.Users(groupPairs).Client_GroupChangePermissions(new GroupPermissionDto(dto.Group, permissions)).ConfigureAwait(false);
+        await _groupAdmin.SetPermissionsAsync(dto.Group.GID, UserUID, dto.Permissions).ConfigureAwait(false);
     }
 
     [Authorize(Policy = "Identified")]
@@ -133,30 +98,7 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto, max));
 
-        var (hasRights, group) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
-        if (!hasRights) return false;
-
-        // Clamp requested max between 1 and absolute server cap
-        var newMax = Math.Clamp(max, 1, _absoluteMaxGroupUserCount);
-
-        if (group.MaxUserCount == newMax) return true;
-
-        group.MaxUserCount = newMax;
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
-        // Notify all group members of updated group info
-        var groupPairs = await DbContext.GroupPairs.AsNoTracking().Where(p => p.GroupGID == group.GID).Select(p => p.GroupUserUID).ToListAsync().ConfigureAwait(false);
-        await DbContext.Entry(group).Reference(g => g.Owner).LoadAsync().ConfigureAwait(false);
-        await Clients.Users(groupPairs).Client_GroupSendInfo(new GroupInfoDto(group.ToGroupData(), group.Owner.ToUserData(), group.GetGroupPermissions())
-        {
-            IsTemporary = group.IsTemporary,
-            ExpiresAt = group.ExpiresAt,
-            AutoDetectVisible = group.AutoDetectVisible,
-            PasswordTemporarilyDisabled = group.PasswordTemporarilyDisabled,
-            MaxUserCount = Math.Min(group.MaxUserCount > 0 ? group.MaxUserCount : _defaultGroupUserCount, _absoluteMaxGroupUserCount),
-        }).ConfigureAwait(false);
-
-        return true;
+        return await _groupAdmin.SetMaxUserCountAsync(dto.Group.GID, UserUID, max).ConfigureAwait(false) == GroupAdminStatus.Ok;
     }
 
     [Authorize(Policy = "Identified")]
@@ -200,14 +142,10 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
-        var (isOwner, group) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
-        if (!isOwner || dto.Password.Length < 10) return false;
+        var status = await _groupAdmin.SetPasswordAsync(dto.Group.GID, UserUID, dto.Password).ConfigureAwait(false);
+        if (status != GroupAdminStatus.Ok) return false;
 
         _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
-
-        group.HashedPassword = StringUtils.Sha256String(dto.Password);
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
         return true;
     }
 
@@ -546,14 +484,10 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
-        var (userHasRights, group) = await TryValidateGroupModeratorOrOwner(dto.GID).ConfigureAwait(false);
-        if (!userHasRights) return new List<BannedGroupUserDto>();
+        var (status, group, bans) = await _groupAdmin.GetBansAsync(dto.Group.GID, UserUID).ConfigureAwait(false);
+        if (status != GroupAdminStatus.Ok) return new List<BannedGroupUserDto>();
 
-        var banEntries = await DbContext.GroupBans.Include(b => b.BannedUser).Where(g => g.GroupGID == dto.Group.GID).AsNoTracking().ToListAsync().ConfigureAwait(false);
-
-        List<BannedGroupUserDto> bannedGroupUsers = banEntries.Select(b =>
-            new BannedGroupUserDto(group.ToGroupData(), b.BannedUser.ToUserData(), b.BannedReason, b.BannedOn,
-                b.BannedByUID)).ToList();
+        var bannedGroupUsers = bans.Select(b => new BannedGroupUserDto(group!.ToGroupData(), new UserData(b.Uid, b.Alias), b.Reason, b.BannedOn, b.BannedByUid)).ToList();
 
         _logger.LogCallInfo(MareHubLogger.Args(dto, bannedGroupUsers.Count));
 
@@ -761,24 +695,7 @@ public partial class MareHub
         switch (dto.Mode)
         {
             case AutoDetectMode.Off:
-                // clear policy and set invisible
-                _autoDetectScheduleCache.Clear(group.GID);
-                group.AutoDetectVisible = false;
-                group.PasswordTemporarilyDisabled = false;
-                await DbContext.SaveChangesAsync().ConfigureAwait(false);
-                await DbContext.Entry(group).Reference(g => g.Owner).LoadAsync().ConfigureAwait(false);
-                {
-                    var pairs = await DbContext.GroupPairs.AsNoTracking().Where(p => p.GroupGID == group.GID).Select(p => p.GroupUserUID).ToListAsync().ConfigureAwait(false);
-                    await Clients.Users(pairs).Client_GroupSendInfo(new GroupInfoDto(group.ToGroupData(), group.Owner.ToUserData(), group.GetGroupPermissions())
-                    {
-                        IsTemporary = group.IsTemporary,
-                        ExpiresAt = group.ExpiresAt,
-                        AutoDetectVisible = group.AutoDetectVisible,
-                        PasswordTemporarilyDisabled = group.PasswordTemporarilyDisabled,
-                        MaxUserCount = Math.Min(group.MaxUserCount > 0 ? group.MaxUserCount : _defaultGroupUserCount, _absoluteMaxGroupUserCount),
-                    }).ConfigureAwait(false);
-                }
-                return true;
+                return await _groupAdmin.SetDiscoveryAsync(group.GID, UserUID, visible: false).ConfigureAwait(false) == GroupAdminStatus.Ok;
 
             case AutoDetectMode.Duration:
                 duration = SanitizeDisplayDuration(dto.DisplayDurationHours);
@@ -802,24 +719,7 @@ public partial class MareHub
                 break;
 
             case AutoDetectMode.Fulltime:
-                // Permanent visibility: clear any schedule and set visible immediately
-                _autoDetectScheduleCache.Clear(group.GID);
-                group.AutoDetectVisible = true;
-                group.PasswordTemporarilyDisabled = true;
-                await DbContext.SaveChangesAsync().ConfigureAwait(false);
-                await DbContext.Entry(group).Reference(g => g.Owner).LoadAsync().ConfigureAwait(false);
-                {
-                    var pairs = await DbContext.GroupPairs.AsNoTracking().Where(p => p.GroupGID == group.GID).Select(p => p.GroupUserUID).ToListAsync().ConfigureAwait(false);
-                    await Clients.Users(pairs).Client_GroupSendInfo(new GroupInfoDto(group.ToGroupData(), group.Owner.ToUserData(), group.GetGroupPermissions())
-                    {
-                        IsTemporary = group.IsTemporary,
-                        ExpiresAt = group.ExpiresAt,
-                        AutoDetectVisible = group.AutoDetectVisible,
-                        PasswordTemporarilyDisabled = group.PasswordTemporarilyDisabled,
-                        MaxUserCount = Math.Min(group.MaxUserCount > 0 ? group.MaxUserCount : _defaultGroupUserCount, _absoluteMaxGroupUserCount),
-                    }).ConfigureAwait(false);
-                }
-                return true;
+                return await _groupAdmin.SetDiscoveryAsync(group.GID, UserUID, visible: true).ConfigureAwait(false) == GroupAdminStatus.Ok;
 
             default:
                 return false;
@@ -1049,38 +949,9 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
-        var (hasRights, group) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
-        if (!hasRights) return;
-
-        var (userExists, groupPair) = await TryValidateUserInGroup(dto.Group.GID, dto.User.UID).ConfigureAwait(false);
-        if (!userExists) return;
-
-        if (groupPair.IsModerator || string.Equals(group.OwnerUID, dto.User.UID, StringComparison.Ordinal)) return;
-        _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
-
-        DbContext.GroupPairs.Remove(groupPair);
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
-        var groupPairs = DbContext.GroupPairs.Where(p => p.GroupGID == group.GID).AsNoTracking().ToList();
-        _pairCacheService.InvalidateUsers(groupPairs.Select(p => p.GroupUserUID).Append(dto.User.UID));
-        await Clients.Users(groupPairs.Select(p => p.GroupUserUID)).Client_GroupPairLeft(dto).ConfigureAwait(false);
-
-        var sharedData = await DbContext.CharaDataAllowances.Where(u => u.AllowedGroup != null && u.AllowedGroupGID == dto.GID && u.ParentUploaderUID == dto.UID).ToListAsync().ConfigureAwait(false);
-        DbContext.CharaDataAllowances.RemoveRange(sharedData);
-
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
-        var userIdent = await GetUserIdent(dto.User.UID).ConfigureAwait(false);
-        if (userIdent == null) return;
-
-        await Clients.User(dto.User.UID).Client_GroupDelete(new GroupDto(dto.Group)).ConfigureAwait(false);
-
-        var allUserPairs = await GetAllPairedClientsWithPauseState(dto.User.UID).ConfigureAwait(false);
-
-        foreach (var groupUserPair in groupPairs)
-        {
-            await UserGroupLeave(groupUserPair, allUserPairs, userIdent, dto.User.UID).ConfigureAwait(false);
-        }
+        var status = await _groupAdmin.RemoveMemberAsync(dto.Group.GID, UserUID, dto.User.UID).ConfigureAwait(false);
+        if (status == GroupAdminStatus.Ok)
+            _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
     }
 
     [Authorize(Policy = "Identified")]
@@ -1309,16 +1180,9 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
-        var (userHasRights, _) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
-        if (!userHasRights) return;
-
-        var banEntry = await DbContext.GroupBans.SingleOrDefaultAsync(g => g.GroupGID == dto.Group.GID && g.BannedUserUID == dto.User.UID).ConfigureAwait(false);
-        if (banEntry == null) return;
-
-        DbContext.Remove(banEntry);
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
-        _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
+        var status = await _groupAdmin.UnbanAsync(dto.Group.GID, UserUID, dto.User.UID).ConfigureAwait(false);
+        if (status == GroupAdminStatus.Ok)
+            _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
     }
 
     private async Task EnsureGroupMemberPermissionsAsync(string gid)
