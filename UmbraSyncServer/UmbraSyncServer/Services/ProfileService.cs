@@ -50,6 +50,23 @@ public sealed class ProfileService
     // Même plafond que le client (ProfileCardStyle.MaxJsonLength) : quelques couleurs et réglages, jamais plus.
     public const int MaxRpCardStyleLength = 1024;
 
+    // Longueurs de l'éditeur du plugin (EditProfileUi). Appliquées ici, et pas seulement dans l'interface,
+    // parce qu'un client modifié peut appeler UserSetProfile avec n'importe quelle taille : chaque fiche est
+    // ensuite renvoyée à tous les joueurs qui la consultent.
+    public const int MaxRpNameLength = 30;
+    public const int MaxRpShortLength = 50;
+    public const int MaxRpLongLength = 100;
+    public const int MaxRpAdditionalInfoLength = 3000;
+    public const int MaxRpDescriptionLength = 3000;
+    public const int MaxRpNameColorLength = 16;
+    public const int MaxHrpDescriptionLength = 1000;
+    public const int MaxMoodlesDataLength = 100_000;
+    public const int MaxCustomFieldNameLength = 30;
+    public const int MaxCustomFieldValueLength = 200;
+    public const int MaxCustomFieldSectionLength = 30;
+    public const int MaxCustomFieldsPerSection = 10;
+    public const int MaxNamedCustomFieldSections = 6;
+
     private readonly IDbContextFactory<MareDbContext> _dbFactory;
     private readonly IHubContext<Hubs.MareHub, IMareHub> _hub;
     private readonly IRedisDatabase _redis;
@@ -101,6 +118,7 @@ public sealed class ProfileService
     /// modifié (Lock != None). Une image refusée laisse l'actuelle en place et produit un avertissement.
     public async Task<ProfileUpdateResult> UpdateAsync(UserProfileDto dto, CancellationToken ct = default)
     {
+        dto = BoundTextFields(dto);
         var uid = dto.User.UID;
         var warnings = new List<ProfileWarning>();
 
@@ -323,5 +341,71 @@ public sealed class ProfileService
         {
             _logger.LogWarning(ex, "Notification de mise à jour de profil échouée");
         }
+    }
+
+    /// Tronque chaque texte à la longueur de l'éditeur du plugin. null reste null (« inchangé »).
+    public static UserProfileDto BoundTextFields(UserProfileDto dto) => dto with
+    {
+        Description = Bound(dto.Description, MaxHrpDescriptionLength),
+        RpDescription = Bound(dto.RpDescription, MaxRpDescriptionLength),
+        RpFirstName = Bound(dto.RpFirstName, MaxRpNameLength),
+        RpLastName = Bound(dto.RpLastName, MaxRpNameLength),
+        RpTitle = Bound(dto.RpTitle, MaxRpLongLength),
+        RpAge = Bound(dto.RpAge, MaxRpShortLength),
+        RpRace = Bound(dto.RpRace, MaxRpShortLength),
+        RpEthnicity = Bound(dto.RpEthnicity, MaxRpShortLength),
+        RpHeight = Bound(dto.RpHeight, MaxRpShortLength),
+        RpBuild = Bound(dto.RpBuild, MaxRpLongLength),
+        RpResidence = Bound(dto.RpResidence, MaxRpLongLength),
+        RpOccupation = Bound(dto.RpOccupation, MaxRpLongLength),
+        RpAffiliation = Bound(dto.RpAffiliation, MaxRpLongLength),
+        RpAlignment = Bound(dto.RpAlignment, MaxRpLongLength),
+        RpAdditionalInfo = Bound(dto.RpAdditionalInfo, MaxRpAdditionalInfoLength),
+        RpNameColor = Bound(dto.RpNameColor, MaxRpNameColorLength),
+        // Au-delà, ce n'est plus une liste de statuts : on ignore l'envoi plutôt que de stocker un JSON tronqué.
+        MoodlesData = dto.MoodlesData is { Length: > MaxMoodlesDataLength } ? null : dto.MoodlesData,
+        RpCustomFields = dto.RpCustomFields == null ? null : BoundCustomFields(dto.RpCustomFields),
+    };
+
+    private static string? Bound(string? value, int max)
+        => value is null || value.Length <= max ? value : value[..max];
+
+    /// Mêmes règles que l'éditeur du plugin (RpCustomFieldGroups) : 10 champs par catégorie, 6 catégories
+    /// nommées en plus de « Détails du personnage » (catégorie vide). L'ordre envoyé par le client est conservé.
+    public static string BoundCustomFields(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "[]";
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return "[]";
+
+            var items = new List<RpCustomField>();
+            var perSection = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                if (el.ValueKind != JsonValueKind.Object) continue;
+                var name = Bound(Str(el, "Name") ?? Str(el, "name"), MaxCustomFieldNameLength) ?? string.Empty;
+                var value = Bound(Str(el, "Value") ?? Str(el, "value"), MaxCustomFieldValueLength) ?? string.Empty;
+                var section = Bound(Str(el, "Section") ?? Str(el, "section"), MaxCustomFieldSectionLength) ?? string.Empty;
+
+                perSection.TryGetValue(section, out var count);
+                if (count == 0 && section.Length > 0 && perSection.Keys.Count(k => k.Length > 0) >= MaxNamedCustomFieldSections) continue;
+                if (count >= MaxCustomFieldsPerSection) continue;
+                perSection[section] = count + 1;
+
+                var order = (el.TryGetProperty("Order", out var o) || el.TryGetProperty("order", out o))
+                            && o.ValueKind == JsonValueKind.Number && o.TryGetInt32(out var n) ? n : items.Count;
+                items.Add(new RpCustomField { Name = name, Value = value, Order = order, Section = section });
+            }
+            return JsonSerializer.Serialize(items);
+        }
+        catch (JsonException)
+        {
+            return "[]";
+        }
+
+        static string? Str(JsonElement el, string key)
+            => el.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
     }
 }

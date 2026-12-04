@@ -19,16 +19,16 @@ namespace MareSynchronosServer.Controllers;
 /// </summary>
 public sealed partial class ConnectController
 {
-    private const int MaxRpNameLength = 30;
-    private const int MaxRpShortLength = 50;
-    private const int MaxRpLongLength = 100;
-    private const int MaxRpAdditionalInfoLength = 3000;
-    private const int MaxCustomFieldNameLength = 30;
-    private const int MaxCustomFieldValueLength = 200;
-    private const int MaxCustomFieldSectionLength = 30;
-    private const int MaxCustomFieldsPerSection = 10;
-    private const int MaxNamedCustomFieldSections = 6;
-    private const int MaxHrpDescriptionLength = 1000;
+    private const int MaxRpNameLength = ProfileService.MaxRpNameLength;
+    private const int MaxRpShortLength = ProfileService.MaxRpShortLength;
+    private const int MaxRpLongLength = ProfileService.MaxRpLongLength;
+    private const int MaxRpAdditionalInfoLength = ProfileService.MaxRpAdditionalInfoLength;
+    private const int MaxCustomFieldNameLength = ProfileService.MaxCustomFieldNameLength;
+    private const int MaxCustomFieldValueLength = ProfileService.MaxCustomFieldValueLength;
+    private const int MaxCustomFieldSectionLength = ProfileService.MaxCustomFieldSectionLength;
+    private const int MaxCustomFieldsPerSection = ProfileService.MaxCustomFieldsPerSection;
+    private const int MaxNamedCustomFieldSections = ProfileService.MaxNamedCustomFieldSections;
+    private const int MaxHrpDescriptionLength = ProfileService.MaxHrpDescriptionLength;
 
     public sealed record RpProfileDto(
         string CharacterName,

@@ -347,6 +347,22 @@ public sealed partial class ConnectController : ControllerBase
         if (body is null || string.IsNullOrWhiteSpace(body.OwnerUid) || string.IsNullOrWhiteSpace(body.TargetUid))
             return BadRequest(new { error = "invalid_request" });
 
+        // Freins indépendants de Connect : si le service token fuit, il ne permet ni de réinitialiser
+        // un UID en boucle ni de vider en quelques secondes les clés de tous les joueurs.
+        if (!RegenerationThrottle.TryAcquire(body.TargetUid))
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "rate_limited" });
+
+        // OwnerUid ne vient que du corps de la requête : on redemande à Connect qu'il est bien lié à un
+        // compte Ashfall. Un token volé ne suffit donc pas pour un UID qui n'a jamais été relié.
+        var verification = await _connect.GetVerificationAsync(body.OwnerUid, ct);
+        if (verification is null)
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "connect_unreachable" });
+        if (!verification.Verified)
+        {
+            _logger.LogWarning("Régénération de clé refusée : UID propriétaire non lié à Connect");
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "not_owner" });
+        }
+
         var target = await _db.Auth.Include(a => a.User)
             .SingleOrDefaultAsync(a => a.UserUID == body.TargetUid, ct);
         if (target is null) return NotFound(new { error = "unknown_uid" });
@@ -374,11 +390,16 @@ public sealed partial class ConnectController : ControllerBase
             IsBanned = target.IsBanned,
         };
 
-        // HashedKey est la clé primaire : l'ancienne ligne doit partir avant l'insertion.
-        _db.Auth.Remove(target);
-        await _db.SaveChangesAsync(ct);
-        await _db.Auth.AddAsync(newAuth, ct);
-        await _db.SaveChangesAsync(ct);
+        // HashedKey est la clé primaire : l'ancienne ligne doit partir avant l'insertion. Les deux
+        // écritures sont dans une transaction : un échec entre les deux ne laisse jamais l'UID sans clé.
+        await using (var tx = await _db.Database.BeginTransactionAsync(ct))
+        {
+            _db.Auth.Remove(target);
+            await _db.SaveChangesAsync(ct);
+            await _db.Auth.AddAsync(newAuth, ct);
+            await _db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
 
         _logger.LogInformation("Clé régénérée depuis Connect pour {uid}", target.UserUID);
 
@@ -543,7 +564,13 @@ public sealed partial class ConnectController : ControllerBase
         if (message.Length > MaxBroadcastLength)
             message = message[..MaxBroadcastLength];
 
-        _logger.LogInformation("Broadcast Connect ({severity}), {length} caractères", severity, message.Length);
+        // Une annonce atteint tous les joueurs connectés : pas plus d'une par minute, quel que soit l'appelant.
+        if (!BroadcastThrottle.TryAcquire())
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "rate_limited" });
+
+        // Le contenu est journalisé en entier : c'est la seule trace côté serveur de ce qui a été diffusé
+        // si le service token Connect venait à être utilisé par quelqu'un d'autre.
+        _logger.LogWarning("Broadcast Connect ({severity}) : {message}", severity, message);
 
         await _hub.Clients.All.Client_ReceiveBroadcast(new UmbraSync.API.Dto.BroadcastMessageDto
         {
