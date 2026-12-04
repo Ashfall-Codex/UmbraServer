@@ -62,6 +62,37 @@ public sealed partial class ConnectController
 
     private IActionResult UnknownSyncshell() => NotFound(new { error = "unknown_syncshell" });
 
+    public sealed record SyncshellImageDto(string Gid, string ImageBase64);
+
+    /// <summary>
+    /// Logos des syncshells que ce compte possède ou modère, à part de la liste pour ne pas
+    /// l'alourdir. Un profil désactivé (signalé) ne renvoie pas son image, comme le hub.
+    /// </summary>
+    [HttpGet("syncshell-images/{uid}")]
+    [Authorize(Policy = "ConnectIncoming")]
+    public async Task<IActionResult> GetSyncshellImages(string uid, CancellationToken ct)
+    {
+        var auths = await ResolveManagedAuthsAsync(uid, ct);
+        if (auths.Count == 0) return NotFound(new { error = "unknown_uid" });
+        var uids = auths.Select(a => a.UserUID).ToList();
+
+        var gids = await _db.Groups.AsNoTracking()
+            .Where(g => uids.Contains(g.OwnerUID))
+            .Select(g => g.GID)
+            .Union(_db.GroupPairs.AsNoTracking()
+                .Where(gp => uids.Contains(gp.GroupUserUID) && gp.IsModerator)
+                .Select(gp => gp.GroupGID))
+            .ToListAsync(ct);
+        if (gids.Count == 0) return Ok(Array.Empty<SyncshellImageDto>());
+
+        var images = await _db.GroupProfiles.AsNoTracking()
+            .Where(p => gids.Contains(p.GroupGID) && !p.IsDisabled && p.Base64ProfileImage != null && p.Base64ProfileImage != "")
+            .Select(p => new SyncshellImageDto(p.GroupGID, p.Base64ProfileImage!))
+            .ToListAsync(ct);
+
+        return Ok(images);
+    }
+
     [HttpGet("syncshells/{uid}/{gid}")]
     [Authorize(Policy = "ConnectIncoming")]
     public async Task<IActionResult> GetSyncshellDetails(string uid, string gid, CancellationToken ct)
