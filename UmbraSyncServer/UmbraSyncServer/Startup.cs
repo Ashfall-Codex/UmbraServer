@@ -116,6 +116,7 @@ public class Startup
     services.AddSingleton(TimeProvider.System);
     services.AddSingleton<AutoDetectScheduleCache>();
     services.AddSingleton<GroupAdminService>();
+    services.AddSingleton<ProfileService>();
     services.AddHostedService<AutoDetectScheduleService>();
 
     // Ashfall Connect — client HTTP typé. Inactif tant que ConnectBaseUrl n'est pas défini en config.
