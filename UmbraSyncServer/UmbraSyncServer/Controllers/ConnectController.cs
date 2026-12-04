@@ -15,16 +15,18 @@ namespace MareSynchronosServer.Controllers;
 /// Endpoints d'intégration avec Ashfall Connect (hub d'identité fédérée).
 [ApiController]
 [Route("main/connect")]
-public sealed class ConnectController : ControllerBase
+public sealed partial class ConnectController : ControllerBase
 {
     private readonly ConnectClient _connect;
     private readonly MareDbContext _db;
     private readonly ILogger<ConnectController> _logger;
     private readonly IHubContext<Hubs.MareHub, IMareHub> _hub;
+    private readonly GroupAdminService _groupAdmin;
 
     public ConnectController(ConnectClient connect, MareDbContext db, ILogger<ConnectController> logger,
-        IHubContext<Hubs.MareHub, IMareHub> hub)
+        IHubContext<Hubs.MareHub, IMareHub> hub, GroupAdminService groupAdmin)
     {
+        _groupAdmin = groupAdmin;
         _connect = connect;
         _db = db;
         _logger = logger;

@@ -128,69 +128,8 @@ public partial class MareHub
         await db.KeyDeleteAsync(setKey).ConfigureAwait(false);
     }
 
-    private async Task<List<PausedEntry>> GetAllPairedClientsWithPauseState(string? uid = null)
-    {
-        uid ??= UserUID;
-
-        // Pairs directes : LEFT JOIN sur user_permission_sets pour récupérer l'état de pause de chaque côté
-        var directQuery = await (from userPair in DbContext.ClientPairs.AsNoTracking()
-                                 join otherUserPair in DbContext.ClientPairs.AsNoTracking() on userPair.OtherUserUID equals otherUserPair.UserUID
-                                 join ownPerm in DbContext.Permissions.AsNoTracking()
-                                     on new { U = userPair.UserUID, O = userPair.OtherUserUID }
-                                     equals new { U = ownPerm.UserUID, O = ownPerm.OtherUserUID } into ownLeft
-                                 from ownPerm in ownLeft.DefaultIfEmpty()
-                                 join otherPerm in DbContext.Permissions.AsNoTracking()
-                                     on new { U = otherUserPair.UserUID, O = otherUserPair.OtherUserUID }
-                                     equals new { U = otherPerm.UserUID, O = otherPerm.OtherUserUID } into otherLeft
-                                 from otherPerm in otherLeft.DefaultIfEmpty()
-                                 where otherUserPair.OtherUserUID == uid && userPair.UserUID == uid
-                                 select new
-                                 {
-                                     UID = Convert.ToString(userPair.OtherUserUID),
-                                     GID = "DIRECT",
-                                     PauseStateSelf = ownPerm != null && ownPerm.IsPaused,
-                                     PauseStateOther = otherPerm != null && otherPerm.IsPaused,
-                                 }).ToListAsync().ConfigureAwait(false);
-
-        // Pairs via syncshell : LEFT JOIN sur group_pair_preferred_permissions pour chaque côté + état pause group
-        var groupQuery = await (from userGroupPair in DbContext.GroupPairs.AsNoTracking()
-                                join otherGroupPair in DbContext.GroupPairs.AsNoTracking() on userGroupPair.GroupGID equals otherGroupPair.GroupGID
-                                join g in DbContext.Groups.AsNoTracking() on userGroupPair.GroupGID equals g.GID
-                                join ownGroupPrefs in DbContext.GroupPairPreferredPermissions.AsNoTracking()
-                                    on new { U = userGroupPair.GroupUserUID, G = userGroupPair.GroupGID }
-                                    equals new { U = ownGroupPrefs.UserUID, G = ownGroupPrefs.GroupGID } into ownGroupLeft
-                                from ownGroupPrefs in ownGroupLeft.DefaultIfEmpty()
-                                join otherGroupPrefs in DbContext.GroupPairPreferredPermissions.AsNoTracking()
-                                    on new { U = otherGroupPair.GroupUserUID, G = otherGroupPair.GroupGID }
-                                    equals new { U = otherGroupPrefs.UserUID, G = otherGroupPrefs.GroupGID } into otherGroupLeft
-                                from otherGroupPrefs in otherGroupLeft.DefaultIfEmpty()
-                                join ownMemberPerm in DbContext.Permissions.AsNoTracking()
-                                    on new { U = userGroupPair.GroupUserUID, O = otherGroupPair.GroupUserUID }
-                                    equals new { U = ownMemberPerm.UserUID, O = ownMemberPerm.OtherUserUID } into ownMemberLeft
-                                from ownMemberPerm in ownMemberLeft.DefaultIfEmpty()
-                                join otherMemberPerm in DbContext.Permissions.AsNoTracking()
-                                    on new { U = otherGroupPair.GroupUserUID, O = userGroupPair.GroupUserUID }
-                                    equals new { U = otherMemberPerm.UserUID, O = otherMemberPerm.OtherUserUID } into otherMemberLeft
-                                from otherMemberPerm in otherMemberLeft.DefaultIfEmpty()
-                                where userGroupPair.GroupUserUID == uid && otherGroupPair.GroupUserUID != uid
-                                select new
-                                {
-                                    UID = Convert.ToString(otherGroupPair.GroupUserUID),
-                                    GID = Convert.ToString(otherGroupPair.GroupGID),
-                                    PauseStateSelf = (ownGroupPrefs != null && ownGroupPrefs.IsPaused) || g.IsPaused || (ownMemberPerm != null && ownMemberPerm.IsPaused),
-                                    PauseStateOther = (otherGroupPrefs != null && otherGroupPrefs.IsPaused) || g.IsPaused || (otherMemberPerm != null && otherMemberPerm.IsPaused),
-                                }).ToListAsync().ConfigureAwait(false);
-
-        var query = directQuery.Concat(groupQuery).ToList();
-
-        return query.GroupBy(g => g.UID, g => (g.GID, g.PauseStateSelf, g.PauseStateOther),
-            (key, g) => new PausedEntry
-            {
-                UID = key,
-                PauseStates = g.Select(p => new PauseState() { GID = string.Equals(p.GID, "DIRECT", StringComparison.Ordinal) ? null : p.GID, IsSelfPaused = p.PauseStateSelf, IsOtherPaused = p.PauseStateOther })
-                .ToList(),
-            }, StringComparer.Ordinal).ToList();
-    }
+    private Task<List<PausedEntry>> GetAllPairedClientsWithPauseState(string? uid = null)
+        => PairQueries.GetAllPairedClientsWithPauseStateAsync(DbContext, uid ?? UserUID);
 
     private async Task<List<string>> GetAllPairedUnpausedUsers(string? uid = null)
     {
