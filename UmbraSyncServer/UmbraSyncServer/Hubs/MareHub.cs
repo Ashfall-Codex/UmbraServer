@@ -35,6 +35,7 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
     private readonly GPoseLobbyDistributionService _gPoseLobbyDistributionService;
     private readonly OnlineSyncedPairCacheService _pairCacheService;
     private readonly GroupAdminService _groupAdmin;
+    private readonly ProfileService _profiles;
     private readonly Uri _fileServerAddress;
     private readonly Version _expectedClientVersion;
     private readonly int _maxCharaDataByUser;
@@ -56,9 +57,10 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
         IConfigurationService<ServerConfiguration> configuration, IHttpContextAccessor contextAccessor,
         IRedisDatabase redisDb, GPoseLobbyDistributionService gPoseLobbyDistributionService,
         AutoDetectScheduleCache autoDetectScheduleCache, OnlineSyncedPairCacheService pairCacheService,
-        McdfShareStorage mcdfStorage, GroupAdminService groupAdmin)
+        McdfShareStorage mcdfStorage, GroupAdminService groupAdmin, ProfileService profiles)
     {
         _groupAdmin = groupAdmin;
+        _profiles = profiles;
         _mareMetrics = mareMetrics;
         _mcdfStorage = mcdfStorage;
         _systemInfoService = systemInfoService;

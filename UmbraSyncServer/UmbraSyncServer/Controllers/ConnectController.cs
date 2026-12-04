@@ -22,11 +22,13 @@ public sealed partial class ConnectController : ControllerBase
     private readonly ILogger<ConnectController> _logger;
     private readonly IHubContext<Hubs.MareHub, IMareHub> _hub;
     private readonly GroupAdminService _groupAdmin;
+    private readonly ProfileService _profiles;
 
     public ConnectController(ConnectClient connect, MareDbContext db, ILogger<ConnectController> logger,
-        IHubContext<Hubs.MareHub, IMareHub> hub, GroupAdminService groupAdmin)
+        IHubContext<Hubs.MareHub, IMareHub> hub, GroupAdminService groupAdmin, ProfileService profiles)
     {
         _groupAdmin = groupAdmin;
+        _profiles = profiles;
         _connect = connect;
         _db = db;
         _logger = logger;
@@ -204,104 +206,6 @@ public sealed partial class ConnectController : ControllerBase
             .ToListAsync(ct);
         return Ok(avatars);
     }
-
-    public sealed record RpProfileDto(
-        string CharacterName,
-        uint WorldId,
-        string? RpFirstName,
-        string? RpLastName,
-        string? RpTitle,
-        string? RpAge,
-        string? RpRace,
-        string? RpEthnicity,
-        string? RpHeight,
-        string? RpBuild,
-        string? RpResidence,
-        string? RpOccupation,
-        string? RpAffiliation,
-        string? RpAlignment,
-        string? RpAdditionalInfo,
-        string? RpCustomFields,
-        string? RpNameColor,
-        bool IsRpNSFW,
-        byte RpLevel);
-
-    [HttpGet("rp-profile/{uid}/{worldId:int}/{characterName}")]
-    [Authorize(Policy = "ConnectIncoming")]
-    public async Task<IActionResult> GetRpProfile(string uid, uint worldId, string characterName, CancellationToken ct)
-    {
-        var profile = await _db.CharacterRpProfiles
-            .AsNoTracking()
-            .SingleOrDefaultAsync(p => p.UserUID == uid && p.CharacterName == characterName && p.WorldId == worldId, ct);
-
-        if (profile is null)
-            return Ok(new RpProfileDto(characterName, worldId, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, false, 0));
-
-        return Ok(new RpProfileDto(
-            profile.CharacterName, profile.WorldId,
-            profile.RpFirstName, profile.RpLastName, profile.RpTitle,
-            profile.RpAge, profile.RpRace, profile.RpEthnicity,
-            profile.RpHeight, profile.RpBuild, profile.RpResidence,
-            profile.RpOccupation, profile.RpAffiliation, profile.RpAlignment,
-            profile.RpAdditionalInfo, profile.RpCustomFields, profile.RpNameColor,
-            profile.IsRpNSFW, profile.RpLevel));
-    }
-
-    [HttpPut("rp-profile/{uid}/{worldId:int}/{characterName}")]
-    [Authorize(Policy = "ConnectIncoming")]
-    public async Task<IActionResult> PutRpProfile(string uid, uint worldId, string characterName,
-        [FromBody] RpProfileDto body, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(uid) || string.IsNullOrWhiteSpace(characterName) || worldId == 0)
-            return BadRequest(new { error = "invalid_key" });
-        
-        var profile = await _db.CharacterRpProfiles
-            .SingleOrDefaultAsync(p => p.UserUID == uid && p.CharacterName == characterName && p.WorldId == worldId, ct);
-
-        if (profile is null)
-        {
-            profile = new CharacterRpProfileData
-            {
-                UserUID = uid,
-                CharacterName = characterName,
-                WorldId = worldId,
-            };
-            _db.CharacterRpProfiles.Add(profile);
-        }
-
-        // Bornes serveur — Connect a déjà ses propres limites côté UI mais on les répète ici
-        // pour ne pas faire confiance au client. Doublé par rapport aux UI maxlength pour la
-        // marge (UI=240 → DB=480 etc.) au cas où on rallonge un jour les champs côté UI.
-        profile.RpFirstName = TrimOrNull(body.RpFirstName, 480);
-        profile.RpLastName = TrimOrNull(body.RpLastName, 480);
-        profile.RpTitle = TrimOrNull(body.RpTitle, 480);
-        profile.RpAge = TrimOrNull(body.RpAge, 480);
-        profile.RpRace = TrimOrNull(body.RpRace, 480);
-        profile.RpEthnicity = TrimOrNull(body.RpEthnicity, 480);
-        profile.RpHeight = TrimOrNull(body.RpHeight, 480);
-        profile.RpBuild = TrimOrNull(body.RpBuild, 480);
-        profile.RpResidence = TrimOrNull(body.RpResidence, 480);
-        profile.RpOccupation = TrimOrNull(body.RpOccupation, 480);
-        profile.RpAffiliation = TrimOrNull(body.RpAffiliation, 480);
-        profile.RpAlignment = TrimOrNull(body.RpAlignment, 480);
-        profile.RpAdditionalInfo = TrimOrNull(body.RpAdditionalInfo, 2000);
-        profile.RpCustomFields = NormalizeCustomFields(body.RpCustomFields);
-        profile.RpNameColor = TrimOrNull(body.RpNameColor, 32);
-        profile.IsRpNSFW = body.IsRpNSFW;
-        profile.RpLevel = body.RpLevel;
-
-        await _db.SaveChangesAsync(ct);
-        await NotifyProfileUpdatedAsync(uid, ct);
-        return NoContent();
-
-        static string? TrimOrNull(string? s, int max)
-        {
-            if (string.IsNullOrWhiteSpace(s)) return null;
-            var t = s.Trim();
-            return t.Length <= max ? t : t[..max];
-        }
-    }
-    
 
     public sealed record EnrichedProfileResponse(string? Json, string? Visibility);
     public sealed record EnrichedProfileRequest(string? Json, string? Visibility);
@@ -672,6 +576,9 @@ public sealed partial class ConnectController : ControllerBase
         if (Array.IndexOf(AllowedVisibilities, visibility) < 0)
             return BadRequest(new { error = "invalid_visibility" });
 
+        if (await _profiles.GetLockAsync(uid, ct) is var profileLock and not ProfileLock.None)
+            return Locked(profileLock);
+
         var profile = await _db.CharacterRpProfiles
             .SingleOrDefaultAsync(p => p.UserUID == uid && p.CharacterName == characterName && p.WorldId == worldId, ct);
 
@@ -691,34 +598,5 @@ public sealed partial class ConnectController : ControllerBase
         await _db.SaveChangesAsync(ct);
         await NotifyProfileUpdatedAsync(uid, ct);
         return NoContent();
-    }
-
-    private static string? NormalizeCustomFields(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(raw);
-            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
-            var items = new List<object>();
-            int idx = 0;
-            foreach (var el in doc.RootElement.EnumerateArray())
-            {
-                if (el.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
-                var name = TryStr(el, "Name") ?? TryStr(el, "name") ?? "";
-                var value = TryStr(el, "Value") ?? TryStr(el, "value") ?? "";
-                var section = (TryStr(el, "Section") ?? TryStr(el, "section") ?? "").Trim();
-                if (section.Length > 30) section = section[..30];
-                if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(value)) continue;
-                items.Add(new { Name = name.Trim(), Value = value.Trim(), Order = idx++, Section = section });
-            }
-            if (items.Count == 0) return null;
-            return System.Text.Json.JsonSerializer.Serialize(items);
-        }
-        catch { return null; }
-
-        static string? TryStr(System.Text.Json.JsonElement el, string key) =>
-            el.TryGetProperty(key, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
-                ? v.GetString() : null;
     }
 }

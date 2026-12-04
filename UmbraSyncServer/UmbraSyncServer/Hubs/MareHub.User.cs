@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using MareSynchronosServer.Services;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using UmbraSync.API.Data;
@@ -971,36 +972,7 @@ public partial class MareHub
         if (!string.Equals(dto?.User?.UID, UserUID, StringComparison.Ordinal)) throw new HubException("Cannot delete profile data for anyone but yourself");
         if (string.IsNullOrEmpty(dto.CharacterName) || dto.WorldId is not > 0) throw new HubException("A character is required to delete a RP profile");
 
-        var rpData = await DbContext.CharacterRpProfiles
-            .SingleOrDefaultAsync(u => u.UserUID == UserUID && u.CharacterName == dto.CharacterName && u.WorldId == dto.WorldId.Value)
-            .ConfigureAwait(false);
-        if (rpData == null) return;
-
-        // Sans ce retrait, le repli « aucun gérant désigné » afficherait l'établissement sur les autres fiches du compte.
-        var managedEstablishments = await DbContext.Establishments
-            .Where(e => e.ManagerRpProfileId == rpData.Id)
-            .ToListAsync()
-            .ConfigureAwait(false);
-        foreach (var establishment in managedEstablishments) establishment.ShowManagerOnProfile = false;
-
-        DbContext.CharacterRpProfiles.Remove(rpData);
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
-        // La suppression est validée : un échec de notification ne doit pas être annoncé comme un échec de suppression.
-        try
-        {
-            var allPairedUsers = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
-            var pairs = await GetOnlineUsers(allPairedUsers).ConfigureAwait(false);
-
-            // Le monde seul, sans le nom : une paire ne doit pas découvrir un personnage masqué par cette notification.
-            var notification = new UserDto(dto.User, null, dto.WorldId);
-            await Clients.Users(pairs.Select(p => p.Key)).Client_UserUpdateProfile(notification).ConfigureAwait(false);
-            await Clients.Caller.Client_UserUpdateProfile(notification).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogCallWarning(MareHubLogger.Args("Notification failed", ex.Message));
-        }
+        await _profiles.DeleteRpProfileAsync(dto.User, dto.CharacterName, dto.WorldId.Value).ConfigureAwait(false);
     }
 
     [Authorize(Policy = "Identified")]
@@ -1010,206 +982,32 @@ public partial class MareHub
 
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) throw new HubException("Cannot modify profile data for anyone but yourself");
 
-        var existingHrpData = await DbContext.UserProfileData.SingleOrDefaultAsync(u => u.UserUID == dto.User.UID).ConfigureAwait(false);
+        var result = await _profiles.UpdateAsync(dto).ConfigureAwait(false);
 
-        if (existingHrpData?.FlaggedForReport ?? false)
+        if (result.Lock == ProfileLock.Flagged)
         {
             await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Error, "Your profile is currently flagged for report and cannot be edited").ConfigureAwait(false);
             return;
         }
 
-        if (existingHrpData?.ProfileDisabled ?? false)
+        if (result.Lock == ProfileLock.Disabled)
         {
             await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Error, "Your profile was permanently disabled and cannot be edited").ConfigureAwait(false);
             return;
         }
 
-        // --- Handle HRP Profile ---
-        // Le client renvoie la photo déjà en place à chaque sauvegarde : seule une photo qui change est validée, puis
-        // enregistrée sans ses métadonnées, pour ne pas refuser à chaque enregistrement une image publiée avant la validation.
-        var newHrpPicture = dto.ProfilePictureBase64;
-        if (!string.IsNullOrEmpty(newHrpPicture)
-            && !string.Equals(newHrpPicture, existingHrpData?.Base64ProfileImage, StringComparison.Ordinal))
+        foreach (var warning in result.Warnings)
         {
-            newHrpPicture = SanitizeProfilePicture(newHrpPicture);
-            if (newHrpPicture == null)
-                await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Warning, "The profile picture was rejected (invalid image or too large)").ConfigureAwait(false);
-        }
-
-        if (existingHrpData != null)
-        {
-            if (string.Equals("", newHrpPicture, StringComparison.OrdinalIgnoreCase))
+            var message = warning switch
             {
-                existingHrpData.Base64ProfileImage = null;
-            }
-            else if (newHrpPicture != null)
-            {
-                existingHrpData.Base64ProfileImage = newHrpPicture;
-            }
-
-            if (dto.IsNSFW != null)
-            {
-                existingHrpData.IsNSFW = dto.IsNSFW.Value;
-            }
-
-            if (dto.Description != null)
-            {
-                existingHrpData.UserDescription = dto.Description;
-            }
-        }
-        else
-        {
-            UserProfileData userProfileData = new()
-            {
-                UserUID = dto.User.UID,
-                Base64ProfileImage = newHrpPicture,
-                UserDescription = dto.Description ?? null,
-                IsNSFW = dto.IsNSFW ?? false,
+                ProfileWarning.HrpPictureRejected => "The profile picture was rejected (invalid image or too large)",
+                ProfileWarning.RpPictureRejected => "The RP profile picture was rejected (invalid image or too large)",
+                ProfileWarning.RpBannerRejected => "The profile banner was rejected (invalid image or too large)",
+                _ => "The profile card style was rejected (invalid or too long)",
             };
-            await DbContext.UserProfileData.AddAsync(userProfileData).ConfigureAwait(false);
+            await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Warning, message).ConfigureAwait(false);
         }
-
-        // --- Handle RP Profile (Character specific) ---
-        if (!string.IsNullOrEmpty(dto.CharacterName) && dto.WorldId.HasValue)
-        {
-            // null = ne pas toucher, chaîne vide = retirer la bannière, sinon image validée.
-            var bannerChanged = false;
-            string? newBanner = null;
-            if (dto.RpBannerBase64 != null)
-            {
-                if (dto.RpBannerBase64.Length == 0)
-                {
-                    bannerChanged = true;
-                }
-                else if (SanitizeRpBanner(dto.RpBannerBase64) is { } banner)
-                {
-                    bannerChanged = true;
-                    newBanner = banner;
-                }
-                else
-                {
-                    await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Warning, "The profile banner was rejected (invalid image or too large)").ConfigureAwait(false);
-                }
-            }
-
-            // Même contrat pour le style de la carte : null = ne pas toucher, chaîne vide = style par défaut.
-            var cardStyleChanged = false;
-            string? newCardStyle = null;
-            if (dto.RpCardStyle != null)
-            {
-                if (dto.RpCardStyle.Length == 0)
-                {
-                    cardStyleChanged = true;
-                }
-                else if (IsValidRpCardStyle(dto.RpCardStyle))
-                {
-                    cardStyleChanged = true;
-                    newCardStyle = dto.RpCardStyle;
-                }
-                else
-                {
-                    await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Warning, "The profile card style was rejected (invalid or too long)").ConfigureAwait(false);
-                }
-            }
-
-            var existingRpData = await DbContext.CharacterRpProfiles.SingleOrDefaultAsync(u => u.UserUID == dto.User.UID && u.CharacterName == dto.CharacterName && u.WorldId == dto.WorldId).ConfigureAwait(false);
-
-            // Même règle que la photo HRP : seule une photo qui change est validée.
-            var newRpPicture = dto.RpProfilePictureBase64;
-            if (!string.IsNullOrEmpty(newRpPicture)
-                && !string.Equals(newRpPicture, existingRpData?.RpProfilePictureBase64, StringComparison.Ordinal))
-            {
-                newRpPicture = SanitizeProfilePicture(newRpPicture);
-                if (newRpPicture == null)
-                    await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Warning, "The RP profile picture was rejected (invalid image or too large)").ConfigureAwait(false);
-            }
-
-            if (existingRpData != null)
-            {
-                if (dto.RpDescription != null) existingRpData.RpDescription = dto.RpDescription;
-                if (newRpPicture != null) existingRpData.RpProfilePictureBase64 = newRpPicture;
-                if (bannerChanged) existingRpData.RpBannerBase64 = newBanner;
-                if (cardStyleChanged) existingRpData.RpCardStyle = newCardStyle;
-                if (dto.IsRpNSFW != null) existingRpData.IsRpNSFW = dto.IsRpNSFW.Value;
-                if (dto.RpFirstName != null) existingRpData.RpFirstName = dto.RpFirstName;
-                if (dto.RpLastName != null) existingRpData.RpLastName = dto.RpLastName;
-                if (dto.RpTitle != null) existingRpData.RpTitle = dto.RpTitle;
-                if (dto.RpAge != null) existingRpData.RpAge = dto.RpAge;
-                if (dto.RpRace != null) existingRpData.RpRace = dto.RpRace;
-                if (dto.RpEthnicity != null) existingRpData.RpEthnicity = dto.RpEthnicity;
-                if (dto.RpHeight != null) existingRpData.RpHeight = dto.RpHeight;
-                if (dto.RpBuild != null) existingRpData.RpBuild = dto.RpBuild;
-                if (dto.RpResidence != null) existingRpData.RpResidence = dto.RpResidence;
-                if (dto.RpOccupation != null) existingRpData.RpOccupation = dto.RpOccupation;
-                if (dto.RpAffiliation != null) existingRpData.RpAffiliation = dto.RpAffiliation;
-                if (dto.RpAlignment != null) existingRpData.RpAlignment = dto.RpAlignment;
-                if (dto.RpAdditionalInfo != null) existingRpData.RpAdditionalInfo = dto.RpAdditionalInfo;
-                if (dto.RpNameColor != null) existingRpData.RpNameColor = dto.RpNameColor;
-                if (dto.RpCustomFields != null) existingRpData.RpCustomFields = dto.RpCustomFields;
-                if (dto.MoodlesData != null) existingRpData.MoodlesData = dto.MoodlesData;
-                if (dto.ChatIcon.HasValue) existingRpData.ChatIcon = dto.ChatIcon.Value;
-                if (dto.RpLevel.HasValue) existingRpData.RpLevel = dto.RpLevel.Value;
-                if (dto.RpVisibility is { } visibility && System.Enum.IsDefined(visibility)) existingRpData.Visibility = visibility;
-            }
-            else
-            {
-                CharacterRpProfileData rpProfileData = new()
-                {
-                    UserUID = dto.User.UID,
-                    CharacterName = dto.CharacterName,
-                    WorldId = dto.WorldId.Value,
-                    RpProfilePictureBase64 = newRpPicture,
-                    RpBannerBase64 = newBanner,
-                    RpCardStyle = newCardStyle,
-                    RpDescription = dto.RpDescription ?? null,
-                    IsRpNSFW = dto.IsRpNSFW ?? false,
-                    RpFirstName = dto.RpFirstName ?? null,
-                    RpLastName = dto.RpLastName ?? null,
-                    RpTitle = dto.RpTitle ?? null,
-                    RpAge = dto.RpAge ?? null,
-                    RpRace = dto.RpRace ?? null,
-                    RpEthnicity = dto.RpEthnicity ?? null,
-                    RpHeight = dto.RpHeight ?? null,
-                    RpBuild = dto.RpBuild ?? null,
-                    RpResidence = dto.RpResidence ?? null,
-                    RpOccupation = dto.RpOccupation ?? null,
-                    RpAffiliation = dto.RpAffiliation ?? null,
-                    RpAlignment = dto.RpAlignment ?? null,
-                    RpAdditionalInfo = dto.RpAdditionalInfo ?? null,
-                    RpNameColor = dto.RpNameColor ?? null,
-                    RpCustomFields = dto.RpCustomFields ?? null,
-                    MoodlesData = dto.MoodlesData ?? null,
-                    ChatIcon = dto.ChatIcon ?? 0,
-                    RpLevel = dto.RpLevel ?? 0,
-                    Visibility = dto.RpVisibility is { } newVisibility && System.Enum.IsDefined(newVisibility) ? newVisibility : RpProfileVisibility.PairsAndSyncshell
-                };
-                await DbContext.CharacterRpProfiles.AddAsync(rpProfileData).ConfigureAwait(false);
-            }
-        }
-
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-
-        var allPairedUsers = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
-        var pairs = await GetOnlineUsers(allPairedUsers).ConfigureAwait(false);
-
-        await Clients.Users(pairs.Select(p => p.Key)).Client_UserUpdateProfile(new(dto.User)).ConfigureAwait(false);
-        await Clients.Caller.Client_UserUpdateProfile(new(dto.User)).ConfigureAwait(false);
     }
-
-    // ~2 Mo décodés : la bannière part dans chaque fiche récupérée par les autres joueurs.
-    private const int MaxRpBannerBase64Length = 2_800_000;
-    private const int MaxRpBannerDimension = 4096;
-
-    // ~1 Mo décodé : le client recadre les photos de profil en 512 × 512, la marge couvre les arrondis d'encodage.
-    private const int MaxProfilePictureBase64Length = 1_400_000;
-    private const int MaxProfilePictureDimension = 1024;
-
-    // Ces trois fonctions renvoient l'image à enregistrer, sans ses métadonnées, ou null si elle est refusée.
-    private static string SanitizeRpBanner(string base64)
-        => ProfileImageSanitizer.Sanitize(base64, MaxRpBannerBase64Length, MaxRpBannerDimension);
-
-    private static string SanitizeProfilePicture(string base64)
-        => ProfileImageSanitizer.Sanitize(base64, MaxProfilePictureBase64Length, MaxProfilePictureDimension);
 
     // Images de syncshell et d'établissement : le client envoie le fichier tel quel, 2 Mio au plus (≈ 2,8 M en base64).
     private const int MaxSharedImageBase64Length = 2_800_000;
@@ -1226,23 +1024,6 @@ public partial class MareHub
 
         rejected = true;
         return current;
-    }
-
-    // Même plafond que le client (ProfileCardStyle.MaxJsonLength) : quelques couleurs et réglages, jamais plus.
-    private const int MaxRpCardStyleLength = 1024;
-
-    private static bool IsValidRpCardStyle(string json)
-    {
-        if (json.Length > MaxRpCardStyleLength) return false;
-        try
-        {
-            using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 4 });
-            return document.RootElement.ValueKind == JsonValueKind.Object;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
     }
 
     [GeneratedRegex(@"^([a-z0-9_ '+&,\.\-\{\}]+\/)+([a-z0-9_ '+&,\.\-\{\}]+\.[a-z]{3,4})$", RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.ECMAScript)]
