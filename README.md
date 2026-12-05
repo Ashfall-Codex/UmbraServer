@@ -243,4 +243,4 @@ Les propriétés marquées `[RemoteConfiguration]` sont synchronisées automatiq
 
 UmbraSync Server est sous licence **PolyForm Noncommercial 1.0.0** (voir `LICENSE`). Vous pouvez utiliser, étudier et modifier le code à des fins non commerciales, à condition de conserver les lignes `Required Notice`. Tout usage commercial est interdit, y compris un accès au serveur payant ou réservé aux donateurs. Détails dans [LICENSING-FAQ.md](LICENSING-FAQ.md).
 
-Historique : le code hérité de Mare Synchronos reste sous licence MIT (`LICENSE_MIT`). Le code publié avant ce changement reste disponible sous AGPL v3 (`LICENSE_AGPL`). Voir `NOTICE`.
+Historique : le code hérité de Mare Synchronos reste sous licence MIT (`LICENSE_MIT`). Le code publié avant ce changement reste disponible sous [AGPL v3](https://github.com/Ashfall-Codex/UmbraServer/blob/f60c2d786104fae6769523f561acdb666445deaf/LICENSE). Voir `NOTICE`.
