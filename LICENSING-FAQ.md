@@ -31,6 +31,6 @@ La licence prévoit un délai de 32 jours après notification écrite pour se me
 Non. Les parties héritées de Mare Synchronos restent sous licence MIT (voir `LICENSE_MIT` et `NOTICE`).
 
 ## Les versions précédentes sont-elles concernées ?
-Non. Le code publié avant ce changement reste disponible sous AGPL v3 pour ceux qui l'ont obtenu sous cette licence (voir `LICENSE_AGPL`).
+Non. Le code publié avant ce changement reste disponible sous AGPL v3 pour ceux qui l'ont obtenu sous cette licence (texte de la licence : [AGPL v3 au commit f60c2d7](https://github.com/Ashfall-Codex/UmbraServer/blob/f60c2d786104fae6769523f561acdb666445deaf/LICENSE)).
 
 *Cette FAQ précise une interprétation. Elle ne modifie pas la licence et n'a pas de valeur contractuelle.*
