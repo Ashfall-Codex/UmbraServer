@@ -1,0 +1,20 @@
+UmbraSync Server
+Copyright (c) 2025-2026 Ashfall Codex (Keda) - https://ashfall-codex.dev
+
+Licensing history of this repository:
+
+1. Code inherited from the Mare Synchronos server: MIT License,
+   Copyright (c) 2022 Mare Synchronos. See LICENSE_MIT.
+   This code remains under the MIT License.
+
+2. Code written by Ashfall Codex up to the commit that introduced this NOTICE
+   file: GNU Affero General Public License v3. See LICENSE_AGPL.
+   Copies obtained under that license keep it. This change does not apply
+   retroactively.
+
+3. Starting with the commit that introduced this NOTICE file, the code written
+   by Ashfall Codex is licensed under the PolyForm Noncommercial License 1.0.0.
+   See LICENSE.
+
+The UmbraAPI submodule is a separate repository with its own license and is
+not covered by this change.
