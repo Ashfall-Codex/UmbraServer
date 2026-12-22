@@ -580,6 +580,10 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("character varying(128)")
                         .HasColumnName("name");
 
+                    b.Property<int>("NpcCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("npc_count");
+
                     b.Property<string>("OwnerUID")
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
@@ -654,9 +658,18 @@ namespace MareSynchronosServer.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("ContentHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("content_hash");
+
                     b.Property<Guid>("EntryId")
                         .HasColumnType("uuid")
                         .HasColumnName("entry_id");
+
+                    b.Property<int>("NpcCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("npc_count");
 
                     b.Property<string>("Reason")
                         .HasColumnType("text")

@@ -26,6 +26,7 @@ public class DecorCatalogEntry
     public float AnchorZ { get; set; }
     public int AnchorTerritory { get; set; }
     public byte[] Content { get; set; } = Array.Empty<byte>();
+    public int NpcCount { get; set; }
     public int DisplayCount { get; set; }
     public DateTime CreatedUtc { get; set; }
     public DateTime? UpdatedUtc { get; set; }
@@ -55,4 +56,7 @@ public class DecorCatalogReport
     public User ReportingUser { get; set; } = null!;
     public string Reason { get; set; } = string.Empty;
     public DateTime ReportDate { get; set; }
+    [MaxLength(64)]
+    public string? ContentHash { get; set; }
+    public int NpcCount { get; set; }
 }
