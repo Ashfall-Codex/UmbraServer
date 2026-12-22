@@ -8,10 +8,12 @@ using UmbraSync.API.SignalR;
 using MareSynchronosServer.Hubs;
 using MareSynchronosShared.Data;
 using MareSynchronosShared.Services;
+using MareSynchronosShared.Utils;
 using MareSynchronosShared.Utils.Configuration;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using StackExchange.Redis;
+using System.Globalization;
 using System.Text;
 
 #nullable enable
@@ -20,6 +22,8 @@ namespace MareSynchronosServices.Discord;
 
 internal class DiscordBot : IHostedService
 {
+    private const string DecorReportHashField = "Empreinte du contenu signalé (SHA-256)";
+
     private readonly DiscordBotServices _botServices;
     private readonly IConfigurationService<ServicesConfiguration> _configurationService;
     private readonly IConnectionMultiplexer _connectionMultiplexer;
@@ -324,28 +328,39 @@ internal class DiscordBot : IHostedService
             var reportingLodestone = await dbContext.LodeStoneAuth.SingleOrDefaultAsync(u => u.User.UID == report.ReportingUserUID).ConfigureAwait(false);
             int favoriteCount = await dbContext.DecorCatalogFavorites.CountAsync(f => f.EntryId == entry.Id).ConfigureAwait(false);
 
+            var currentHash = DecorNpcInspector.ComputeContentHash(entry.Content);
+            var contentChanged = report.ContentHash != null && !string.Equals(report.ContentHash, currentHash, StringComparison.Ordinal);
+            int reportedNpcs = report.ContentHash == null ? entry.NpcCount : report.NpcCount;
+            var npcText = reportedNpcs.ToString(CultureInfo.InvariantCulture);
+            if (contentChanged)
+                npcText += $" au moment du signalement, {entry.NpcCount.ToString(CultureInfo.InvariantCulture)} à présent";
+
             EmbedBuilder eb = new();
-            eb.WithTitle("UmbraSync Decor Catalogue Report");
-            eb.AddField("Decor", $"{entry.Name} ({entry.Id})");
-            eb.AddField("Owner", entry.OwnerUID + (ownerLodestone != null ? $" (<@{ownerLodestone.DiscordId}>)" : string.Empty));
-            eb.AddField("Reporting User", report.ReportingUserUID + (reportingLodestone != null ? $" (<@{reportingLodestone.DiscordId}>)" : string.Empty));
-            eb.AddField("Report Date (UTC)", report.ReportDate);
-            eb.AddField("Report Reason", string.IsNullOrWhiteSpace(report.Reason) ? "-" : report.Reason);
-            eb.AddField("Decor Description", string.IsNullOrWhiteSpace(entry.Description) ? "-" : entry.Description);
-            eb.AddField("Displays / Favourites / Files", $"{entry.DisplayCount} / {favoriteCount} / {entry.FileCount} ({entry.TotalBytes / 1024} KiB)");
+            eb.WithTitle("UmbraSync : signalement d'un décor du catalogue");
+            eb.AddField("Décor", EmbedValue($"{entry.Name} ({entry.Id})"));
+            eb.AddField("Auteur", entry.OwnerUID + (ownerLodestone != null ? $" (<@{ownerLodestone.DiscordId}>)" : string.Empty));
+            eb.AddField("Signalé par", report.ReportingUserUID + (reportingLodestone != null ? $" (<@{reportingLodestone.DiscordId}>)" : string.Empty));
+            eb.AddField("Date du signalement (UTC)", report.ReportDate.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture));
+            eb.AddField("Motif", EmbedValue(report.Reason));
+            eb.AddField("Description du décor", EmbedValue(entry.Description));
+            eb.AddField("Affichages / Favoris / Fichiers", $"{entry.DisplayCount} / {favoriteCount} / {entry.FileCount} ({entry.TotalBytes / 1024} Kio)");
+            eb.AddField("PNJ", npcText);
+            eb.AddField(DecorReportHashField, report.ContentHash ?? "Inconnue");
+            if (contentChanged)
+                eb.AddField("Attention", "Le contenu a été republié depuis le signalement : le décor en ligne n'est plus celui qui a été signalé.");
 
             var cb = new ComponentBuilder();
-            cb.WithButton("Dismiss Report", customId: $"mare-decor-report-button-dismiss-{entry.Id:N}-{report.ReportingUserUID}", style: ButtonStyle.Primary);
-            cb.WithButton("Delete decor", customId: $"mare-decor-report-button-delete-{entry.Id:N}-{report.ReportingUserUID}", style: ButtonStyle.Secondary);
-            cb.WithButton("Ban owner", customId: $"mare-decor-report-button-banuser-{entry.Id:N}-{report.ReportingUserUID}", style: ButtonStyle.Danger);
-            cb.WithButton("Dismiss and Ban Reporting user", customId: $"mare-decor-report-button-banreporting-{entry.Id:N}-{report.ReportingUserUID}", style: ButtonStyle.Danger);
+            cb.WithButton("Classer sans suite", customId: $"mare-decor-report-button-dismiss-{entry.Id:N}-{report.ReportingUserUID}", style: ButtonStyle.Primary);
+            cb.WithButton("Supprimer le décor", customId: $"mare-decor-report-button-delete-{entry.Id:N}-{report.ReportingUserUID}", style: ButtonStyle.Secondary);
+            cb.WithButton("Bannir l'auteur du décor", customId: $"mare-decor-report-button-banuser-{entry.Id:N}-{report.ReportingUserUID}", style: ButtonStyle.Danger);
+            cb.WithButton("Classer et bannir l'auteur du signalement", customId: $"mare-decor-report-button-banreporting-{entry.Id:N}-{report.ReportingUserUID}", style: ButtonStyle.Danger);
 
             if (!string.IsNullOrEmpty(entry.PreviewImageBase64))
             {
                 var fileName = entry.Id.ToString("N") + "_decor_" + Guid.NewGuid().ToString("N") + ".png";
                 eb.WithImageUrl($"attachment://{fileName}");
                 using MemoryStream ms = new(Convert.FromBase64String(entry.PreviewImageBase64));
-                await restChannel.SendFileAsync(ms, fileName, "Decor Report", embed: eb.Build(), components: cb.Build(), isSpoiler: true).ConfigureAwait(false);
+                await restChannel.SendFileAsync(ms, fileName, "Signalement d'un décor", embed: eb.Build(), components: cb.Build(), isSpoiler: true).ConfigureAwait(false);
             }
             else
             {
@@ -367,8 +382,8 @@ internal class DiscordBot : IHostedService
         if (user == null || (!user.User.IsModerator && !user.User.IsAdmin))
         {
             EmbedBuilder eb = new();
-            eb.WithTitle("Cannot resolve report");
-            eb.WithDescription($"<@{userId}>: You have no rights to resolve this report");
+            eb.WithTitle("Signalement non traité");
+            eb.WithDescription($"<@{userId}> : vous n'avez pas les droits pour traiter ce signalement.");
             await arg.RespondAsync(embed: eb.Build()).ConfigureAwait(false);
             return;
         }
@@ -378,22 +393,28 @@ internal class DiscordBot : IHostedService
         if (split.Length < 3 || !Guid.TryParseExact(split[1], "N", out var entryId)) return;
 
         var entry = await dbContext.DecorCatalogEntries.SingleOrDefaultAsync(e => e.Id == entryId).ConfigureAwait(false);
-        var builder = arg.Message.Embeds.First().ToEmbedBuilder();
+        var embed = arg.Message.Embeds.First();
+        var builder = embed.ToEmbedBuilder();
+        var reportedHash = embed.Fields.Where(f => string.Equals(f.Name, DecorReportHashField, StringComparison.Ordinal)).Select(f => f.Value).FirstOrDefault();
+        var changeNote = entry != null && reportedHash?.Length == 64
+            && !string.Equals(reportedHash, DecorNpcInspector.ComputeContentHash(entry.Content), StringComparison.Ordinal)
+            ? "\nLe contenu avait été republié entre le signalement et cette décision."
+            : string.Empty;
         switch (split[0])
         {
             case "dismiss":
-                builder.AddField("Resolution", $"Dismissed by <@{userId}>");
+                builder.AddField("Décision", $"Classé sans suite par <@{userId}>{changeNote}");
                 builder.WithColor(Color.Green);
                 break;
 
             case "delete":
-                builder.AddField("Resolution", entry == null ? $"Decor already gone, dismissed by <@{userId}>" : $"Decor deleted by <@{userId}>");
+                builder.AddField("Décision", entry == null ? $"Décor déjà supprimé, classé par <@{userId}>" : $"Décor supprimé par <@{userId}>{changeNote}");
                 builder.WithColor(Color.Red);
                 if (entry != null) dbContext.DecorCatalogEntries.Remove(entry);
                 break;
 
             case "banuser":
-                builder.AddField("Resolution", $"Owner has been banned by <@{userId}>");
+                builder.AddField("Décision", entry == null ? $"Décor déjà supprimé, auteur non banni, classé par <@{userId}>" : $"Auteur du décor banni par <@{userId}>{changeNote}");
                 builder.WithColor(Color.DarkRed);
                 if (entry != null)
                 {
@@ -410,7 +431,7 @@ internal class DiscordBot : IHostedService
                 break;
 
             case "banreporting":
-                builder.AddField("Resolution", $"Dismissed by <@{userId}>, Reporting user banned");
+                builder.AddField("Décision", $"Classé par <@{userId}>, auteur du signalement banni{changeNote}");
                 builder.WithColor(Color.DarkGreen);
                 var reportingUser = await dbContext.Auth.SingleOrDefaultAsync(u => u.UserUID == split[2]).ConfigureAwait(false);
                 if (reportingUser != null)
@@ -436,6 +457,15 @@ internal class DiscordBot : IHostedService
             msg.Components = null;
             msg.Embed = new Optional<Embed>(builder.Build());
         }).ConfigureAwait(false);
+    }
+
+    private static string EmbedValue(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "-";
+        if (text.Length <= EmbedFieldBuilder.MaxFieldValueLength) return text;
+        int length = EmbedFieldBuilder.MaxFieldValueLength - 3;
+        if (char.IsHighSurrogate(text[length - 1])) length--;
+        return text[..length] + "...";
     }
 
     private async Task RemoveUsersNotInVanityRole()

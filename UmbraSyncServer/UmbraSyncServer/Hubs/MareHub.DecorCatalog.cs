@@ -7,6 +7,7 @@ using UmbraSync.API.Data.Enum;
 using UmbraSync.API.Dto.DecorCatalog;
 using MareSynchronosServer.Utils;
 using MareSynchronosShared.Models;
+using MareSynchronosShared.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 
@@ -61,6 +62,7 @@ public partial class MareHub
             FavoriteCount = e.Favorites.Count(),
             IsFavorite = e.Favorites.Any(f => f.UserUID == uid),
             PreviewHash = e.PreviewHash,
+            NpcCount = e.NpcCount,
         });
 
         projected = dto.Sort switch
@@ -130,6 +132,16 @@ public partial class MareHub
         var name = Truncate((dto.Name ?? string.Empty).Trim(), DecorCatalogMaxNameLength);
         if (name.Length == 0) return null;
 
+        var npcs = DecorNpcInspector.Inspect(dto.Content);
+        if (npcs.Status != DecorNpcStatus.Valid)
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(dto.Id, npcs.Status, npcs.Count));
+            await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Error, npcs.Status == DecorNpcStatus.TooMany
+                ? $"The decor was not published: it contains too many NPCs ({DecorNpcInspector.MaxNpcs} at most)."
+                : "The decor was not published: its NPC data could not be read.").ConfigureAwait(false);
+            return null;
+        }
+
         var entry = await DbContext.DecorCatalogEntries.SingleOrDefaultAsync(e => e.Id == dto.Id).ConfigureAwait(false);
         if (entry != null && !string.Equals(entry.OwnerUID, UserUID, StringComparison.Ordinal)) return null;
 
@@ -151,6 +163,7 @@ public partial class MareHub
         entry.Name = name;
         entry.Description = Truncate((dto.Description ?? string.Empty).Trim(), DecorCatalogMaxDescriptionLength);
         entry.Content = dto.Content;
+        entry.NpcCount = npcs.Count;
         entry.StageFormatVersion = dto.StageFormatVersion;
         entry.FileCount = Math.Max(0, dto.FileCount);
         entry.TotalBytes = Math.Max(0, dto.TotalBytes);
@@ -252,12 +265,24 @@ public partial class MareHub
             return;
         }
 
+        var reported = await DbContext.DecorCatalogEntries.AsNoTracking()
+            .Where(e => e.Id == dto.Id)
+            .Select(e => new { e.Content, e.NpcCount })
+            .FirstOrDefaultAsync().ConfigureAwait(false);
+        if (reported == null)
+        {
+            await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Error, "This decor no longer exists").ConfigureAwait(false);
+            return;
+        }
+
         DbContext.DecorCatalogReports.Add(new DecorCatalogReport
         {
             EntryId = dto.Id,
             ReportingUserUID = UserUID,
             Reason = Truncate((dto.Reason ?? string.Empty).Trim(), DecorCatalogMaxReasonLength),
             ReportDate = DateTime.UtcNow,
+            ContentHash = DecorNpcInspector.ComputeContentHash(reported.Content),
+            NpcCount = reported.NpcCount,
         });
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
     }
@@ -307,6 +332,7 @@ public partial class MareHub
                 FavoriteCount = e.Favorites.Count(),
                 IsFavorite = e.Favorites.Any(f => f.UserUID == uid),
                 PreviewHash = e.PreviewHash,
+                NpcCount = e.NpcCount,
             })
             .FirstOrDefaultAsync().ConfigureAwait(false);
     }

@@ -488,6 +488,7 @@ public partial class MareHub
                 DisplayCount = e.DisplayCount,
                 FavoriteCount = e.Favorites.Count(),
                 AnchorTerritory = e.AnchorTerritory,
+                NpcCount = e.NpcCount,
             })
             .ToListAsync().ConfigureAwait(false);
         export.DecorCatalogEntryCount = export.DecorCatalogEntries.Count;
