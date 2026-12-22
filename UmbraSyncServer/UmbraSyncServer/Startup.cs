@@ -399,6 +399,10 @@ public class Startup
             {
                 options.ApplicationMaxBufferSize = 104857600;
                 options.TransportMaxBufferSize = 104857600;
+                // 10 s par défaut, WebSockets compris : sur une ligne qui perd des paquets, la rafale
+                // envoyée à la connexion (~1-2 Mo) dépassait ce délai, le serveur coupait sans log
+                // (ExceptionType null) et le client rebouclait toutes les ~15 s.
+                options.TransportSendTimeout = TimeSpan.FromSeconds(60);
                 options.Transports = HttpTransportType.WebSockets | HttpTransportType.ServerSentEvents | HttpTransportType.LongPolling;
                 options.LongPolling.PollTimeout = TimeSpan.FromSeconds(10);
             });
