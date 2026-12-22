@@ -187,6 +187,7 @@ public partial class MareHub
         share.Format = IsEndToEnd(dto) ? McdfShareFormats.EndToEnd : McdfShareFormats.Legacy;
         share.Salt = IsEndToEnd(dto) ? Array.Empty<byte>() : dto.Salt;
         share.Tag = dto.Tag ?? Array.Empty<byte>();
+        share.DownloadBlocked = IsEndToEnd(dto) && dto.DownloadBlocked;
         share.ExpiresAtUtc = dto.ExpiresAtUtc;
         share.UpdatedUtc = now;
 
@@ -271,6 +272,7 @@ public partial class MareHub
         share.Description = dto.Description ?? string.Empty;
         share.ExpiresAtUtc = dto.ExpiresAtUtc;
         share.UpdatedUtc = DateTime.UtcNow;
+        share.DownloadBlocked = share.Format == McdfShareFormats.EndToEnd && (dto.DownloadBlocked ?? share.DownloadBlocked);
 
         var normalizedUsers = dto.AllowedIndividuals
             .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -407,6 +409,7 @@ public partial class MareHub
             Format = share.Format,
             OwnerUid = share.OwnerUID,
             Envelope = MapEnvelope(envelope),
+            DownloadBlocked = share.DownloadBlocked,
         };
     }
 
@@ -467,6 +470,7 @@ public partial class MareHub
             AllowedSyncshells = share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
             DataSize = share.IsFileBacked ? share.CipherLength : share.CipherData?.Length ?? 0,
             Format = share.Format,
+            DownloadBlocked = share.DownloadBlocked,
             CanDecrypt = hasEnvelope || (share.Format == McdfShareFormats.Legacy && share.Salt is { Length: > 0 }),
         };
     }

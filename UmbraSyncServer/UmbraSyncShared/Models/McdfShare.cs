@@ -20,6 +20,7 @@ public class McdfShare
     public bool IsFileBacked { get; set; }
     public long CipherLength { get; set; }
     public int Format { get; set; } = 1;
+    public bool DownloadBlocked { get; set; }
     public DateTime CreatedUtc { get; set; }
     public DateTime? UpdatedUtc { get; set; }
     public DateTime? ExpiresAtUtc { get; set; }

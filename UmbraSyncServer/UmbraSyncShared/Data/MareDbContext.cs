@@ -274,6 +274,7 @@ public class MareDbContext : DbContext
         mb.Entity<McdfShareAllowedGroup>().HasIndex(g => g.AllowedGroupGid);
 
         mb.Entity<McdfShare>().Property(s => s.Format).HasColumnType("integer").HasDefaultValue(1);
+        mb.Entity<McdfShare>().Property(s => s.DownloadBlocked).HasColumnType("boolean").HasDefaultValue(false);
         mb.Entity<McdfShare>().HasMany(s => s.Envelopes).WithOne(e => e.Share).HasForeignKey(e => e.ShareId).OnDelete(DeleteBehavior.Cascade);
 
         mb.Entity<McdfShareEnvelope>().ToTable("mcdf_share_envelopes");

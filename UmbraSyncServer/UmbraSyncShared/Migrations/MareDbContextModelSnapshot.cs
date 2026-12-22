@@ -1613,6 +1613,12 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("text")
                         .HasColumnName("description");
 
+                    b.Property<bool>("DownloadBlocked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("download_blocked");
+
                     b.Property<int>("DownloadCount")
                         .HasColumnType("integer")
                         .HasColumnName("download_count");
