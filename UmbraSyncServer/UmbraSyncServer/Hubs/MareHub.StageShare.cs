@@ -286,7 +286,8 @@ public partial class MareHub
             AllowedSyncshells = isOwner ? share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
             StageName = share.StageName,
             StageFormatVersion = share.StageFormatVersion,
-            PlaceId = isOwner ? share.PlaceId : null,
+            PlaceId = isOwner || share.Place != null ? share.PlaceId : null,
+            PlaceName = share.Place?.Name ?? string.Empty,
         };
     }
 

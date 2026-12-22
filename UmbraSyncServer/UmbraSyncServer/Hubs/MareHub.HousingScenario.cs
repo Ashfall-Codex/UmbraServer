@@ -367,7 +367,8 @@ public partial class MareHub
             AllowedEditors = isOwner ? share.AllowedEditors.Select(e => e.EditorUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
             CanEdit = canEdit,
             ContentRevision = share.ContentRevision,
-            PlaceId = isOwner ? share.PlaceId : null,
+            PlaceId = isOwner || share.Place != null ? share.PlaceId : null,
+            PlaceName = share.Place?.Name ?? string.Empty,
         };
     }
 
