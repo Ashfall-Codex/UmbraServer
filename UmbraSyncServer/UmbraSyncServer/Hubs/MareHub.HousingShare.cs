@@ -303,7 +303,8 @@ public partial class MareHub
             OwnerAlias = share.Owner?.Alias ?? string.Empty,
             AllowedIndividuals = isOwner ? share.AllowedIndividuals.Select(i => i.AllowedIndividualUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
             AllowedSyncshells = isOwner ? share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
-            PlaceId = isOwner ? share.PlaceId : null,
+            PlaceId = isOwner || share.Place != null ? share.PlaceId : null,
+            PlaceName = share.Place?.Name ?? string.Empty,
         };
     }
 
