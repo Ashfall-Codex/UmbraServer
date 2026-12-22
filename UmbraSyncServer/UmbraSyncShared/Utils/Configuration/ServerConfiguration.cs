@@ -42,6 +42,8 @@ public class ServerConfiguration : MareConfigurationBase
     public string McdfStorageDirectory { get; set; } = string.Empty;
     /// <summary>Taille maximale d'un MCDF chiffré reçu en streaming, en MiB.</summary>
     public int McdfMaxSizeInMiB { get; set; } = 2048;
+    /// <summary>Passé cette date, les MCDF à l'ancien format non convertis sont supprimés définitivement. Absente : aucune coupure.</summary>
+    public DateTimeOffset? McdfLegacyCutoff { get; set; }
     public int HubExecutionConcurrencyLimit { get; set; } = 50;
 
     /// <summary>
@@ -88,6 +90,7 @@ public class ServerConfiguration : MareConfigurationBase
         sb.AppendLine($"{nameof(HubExecutionConcurrencyLimit)} => {HubExecutionConcurrencyLimit}");
         sb.AppendLine($"{nameof(McdfStorageDirectory)} => {McdfStorageDirectory}");
         sb.AppendLine($"{nameof(McdfMaxSizeInMiB)} => {McdfMaxSizeInMiB}");
+        sb.AppendLine($"{nameof(McdfLegacyCutoff)} => {McdfLegacyCutoff}");
         sb.AppendLine($"{nameof(ConnectBaseUrl)} => {ConnectBaseUrl}");
         sb.AppendLine($"{nameof(ConnectServiceToken)} => ***");
         sb.AppendLine($"{nameof(ConnectIncomingServiceToken)} => ***");

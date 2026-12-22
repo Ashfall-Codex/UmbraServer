@@ -181,6 +181,8 @@ public static class SharedDbFunctions
 
         // Accès accordés à l'utilisateur sur les partages d'autrui.
         dbContext.CharaDataAllowances.RemoveRange(await dbContext.CharaDataAllowances.Where(a => a.AllowedUserUID == uid).ToListAsync().ConfigureAwait(false));
+        dbContext.McdfShareEnvelopes.RemoveRange(await dbContext.McdfShareEnvelopes.Where(e => accessIdentifiers.Contains(e.RecipientUid)).ToListAsync().ConfigureAwait(false));
+        dbContext.UserShareKeys.RemoveRange(await dbContext.UserShareKeys.Where(k => k.UserUID == uid).ToListAsync().ConfigureAwait(false));
         dbContext.McdfShareAllowedUsers.RemoveRange(await dbContext.McdfShareAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
         dbContext.HousingShareAllowedUsers.RemoveRange(await dbContext.HousingShareAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
         dbContext.HousingScenarioAllowedUsers.RemoveRange(await dbContext.HousingScenarioAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));

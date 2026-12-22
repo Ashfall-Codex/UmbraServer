@@ -7,18 +7,25 @@ public sealed class McdfShareStorage
 {
     private readonly ILogger<McdfShareStorage> _logger;
 
+    private readonly IConfigurationService<ServerConfiguration> _configuration;
+
     public string Directory { get; }
     public long MaxBytes { get; }
 
     public McdfShareStorage(ILogger<McdfShareStorage> logger, IConfigurationService<ServerConfiguration> configuration)
     {
         _logger = logger;
+        _configuration = configuration;
         var configured = configuration.GetValueOrDefault(nameof(ServerConfiguration.McdfStorageDirectory), string.Empty);
         Directory = string.IsNullOrWhiteSpace(configured) ? Path.Combine(AppContext.BaseDirectory, "mcdf_shares") : configured;
         var maxMiB = Math.Max(1, configuration.GetValueOrDefault(nameof(ServerConfiguration.McdfMaxSizeInMiB), 2048));
         MaxBytes = maxMiB * 1024L * 1024L;
         System.IO.Directory.CreateDirectory(Directory);
     }
+
+    public bool LegacyFormatClosed
+        => _configuration.GetValueOrDefault<DateTimeOffset?>(nameof(ServerConfiguration.McdfLegacyCutoff), null) is { } cutoff
+            && cutoff <= DateTimeOffset.UtcNow;
 
     public string GetPath(Guid shareId) => Path.Combine(Directory, $"{shareId:N}.bin");
 

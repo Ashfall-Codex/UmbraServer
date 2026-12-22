@@ -29,7 +29,8 @@ public partial class MareHub
             .OrderByDescending(s => s.CreatedUtc)
             .ToListAsync().ConfigureAwait(false);
 
-        return shares.Select(s => MapShareEntryDto(s, true)).ToList();
+        var withEnvelope = await GetOwnEnvelopeShareIdsAsync().ConfigureAwait(false);
+        return shares.Select(s => MapShareEntryDto(s, true, withEnvelope.Contains(s.Id))).ToList();
     }
 
     [Authorize(Policy = "Identified")]
@@ -53,14 +54,15 @@ public partial class MareHub
         var now = DateTime.UtcNow;
         var accessible = shares.Where(s => ShareAccessibleToUser(s, userGroups) && (!s.ExpiresAtUtc.HasValue || s.ExpiresAtUtc > now)).ToList();
 
-        return accessible.Select(s => MapShareEntryDto(s, false)).ToList();
+        var withEnvelope = await GetOwnEnvelopeShareIdsAsync().ConfigureAwait(false);
+        return accessible.Select(s => MapShareEntryDto(s, false, withEnvelope.Contains(s.Id))).ToList();
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<bool> McdfShareUpload(McdfShareUploadRequestDto dto)
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto.ShareId));
-        return await UpsertShareAsync(dto, null).ConfigureAwait(false);
+        return McdfUploadIsAcceptable(dto) && await UpsertShareAsync(dto, null).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -72,10 +74,7 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(header.ShareId));
 
-        if (header.Nonce is not { Length: 12 } || header.Tag is not { Length: 16 } || header.Salt is not { Length: > 0 })
-        {
-            return false;
-        }
+        if (!McdfUploadIsAcceptable(header)) return false;
 
         var ct = Context.ConnectionAborted;
         var tempPath = _mcdfStorage.CreateTempPath(header.ShareId);
@@ -111,6 +110,25 @@ public partial class MareHub
         }
     }
 
+    private static bool IsEndToEnd(McdfShareUploadRequestDto dto) => dto.Format == McdfShareFormats.EndToEnd;
+
+    private bool McdfUploadIsAcceptable(McdfShareUploadRequestDto dto)
+    {
+        if (dto.Nonce is not { Length: 12 } || dto.Tag is not { Length: 16 }) return false;
+
+        if (IsEndToEnd(dto))
+        {
+            return EnvelopesAreWellFormed(dto.Envelopes)
+                && dto.Envelopes.Exists(e => string.Equals(e.RecipientUid.Trim(), UserUID, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (dto.Format is not (0 or McdfShareFormats.Legacy) || dto.Salt is not { Length: > 0 }) return false;
+        if (!_mcdfStorage.LegacyFormatClosed) return true;
+
+        _logger.LogCallWarning(MareHubLogger.Args(dto.ShareId, "Legacy MCDF format refused"));
+        return false;
+    }
+
     private sealed record StagedMcdfFile(string TempPath, long Length);
 
     private async Task<bool> UpsertShareAsync(McdfShareUploadRequestDto dto, StagedMcdfFile? staged)
@@ -129,6 +147,8 @@ public partial class MareHub
         var share = await DbContext.McdfShares
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
+            .Include(s => s.Envelopes)
+            .AsSplitQuery()
             .SingleOrDefaultAsync(s => s.Id == dto.ShareId)
             .ConfigureAwait(false);
 
@@ -164,7 +184,8 @@ public partial class MareHub
             share.CipherLength = share.CipherData.Length;
         }
         share.Nonce = dto.Nonce ?? Array.Empty<byte>();
-        share.Salt = dto.Salt ?? Array.Empty<byte>();
+        share.Format = IsEndToEnd(dto) ? McdfShareFormats.EndToEnd : McdfShareFormats.Legacy;
+        share.Salt = IsEndToEnd(dto) ? Array.Empty<byte>() : dto.Salt;
         share.Tag = dto.Tag ?? Array.Empty<byte>();
         share.ExpiresAtUtc = dto.ExpiresAtUtc;
         share.UpdatedUtc = now;
@@ -187,6 +208,12 @@ public partial class MareHub
                 ShareId = share.Id,
                 AllowedGroupGid = gid,
             });
+        }
+
+        SyncEnvelopes(share, [], []);
+        if (IsEndToEnd(dto))
+        {
+            SyncEnvelopes(share, dto.Envelopes, await GetAllowedRecipientsAsync(normalizedUsers, normalizedGroups).ConfigureAwait(false));
         }
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
@@ -231,10 +258,15 @@ public partial class MareHub
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
             .Include(s => s.Owner)
+            .Include(s => s.Envelopes)
+            .AsSplitQuery()
             .SingleOrDefaultAsync(s => s.Id == dto.ShareId && s.OwnerUID == UserUID)
             .ConfigureAwait(false);
 
         if (share == null) return null;
+
+        var envelopes = dto.Envelopes ?? [];
+        if (!EnvelopesAreWellFormed(envelopes)) return null;
 
         share.Description = dto.Description ?? string.Empty;
         share.ExpiresAtUtc = dto.ExpiresAtUtc;
@@ -271,8 +303,10 @@ public partial class MareHub
             });
         }
 
+        SyncEnvelopes(share, envelopes, await GetAllowedRecipientsAsync(normalizedUsers, normalizedGroups).ConfigureAwait(false));
+
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
-        return MapShareEntryDto(share, true);
+        return MapShareEntryDto(share, true, share.Envelopes.Any(e => string.Equals(e.RecipientUid, UserUID, StringComparison.OrdinalIgnoreCase)));
     }
 
     [Authorize(Policy = "Identified")]
@@ -352,6 +386,10 @@ public partial class MareHub
             if (inline) cipher = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
         }
 
+        var recipientUid = NormalizeUid(UserUID);
+        var envelope = await DbContext.McdfShareEnvelopes.AsNoTracking()
+            .SingleOrDefaultAsync(e => e.ShareId == shareId && e.RecipientUid == recipientUid).ConfigureAwait(false);
+
         share.DownloadCount++;
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
@@ -366,6 +404,9 @@ public partial class MareHub
             Tag = share.Tag,
             CreatedUtc = share.CreatedUtc,
             ExpiresAtUtc = share.ExpiresAtUtc,
+            Format = share.Format,
+            OwnerUid = share.OwnerUID,
+            Envelope = MapEnvelope(envelope),
         };
     }
 
@@ -409,7 +450,7 @@ public partial class MareHub
     private static string NormalizeUid(string candidate) => candidate.Trim().ToUpperInvariant();
     private static string NormalizeGroup(string candidate) => candidate.Trim().ToUpperInvariant();
 
-    private static McdfShareEntryDto MapShareEntryDto(McdfShare share, bool isOwner)
+    private static McdfShareEntryDto MapShareEntryDto(McdfShare share, bool isOwner, bool hasEnvelope)
     {
         return new McdfShareEntryDto
         {
@@ -425,6 +466,8 @@ public partial class MareHub
             AllowedIndividuals = share.AllowedIndividuals.Select(i => i.AllowedIndividualUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
             AllowedSyncshells = share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
             DataSize = share.IsFileBacked ? share.CipherLength : share.CipherData?.Length ?? 0,
+            Format = share.Format,
+            CanDecrypt = hasEnvelope || (share.Format == McdfShareFormats.Legacy && share.Salt is { Length: > 0 }),
         };
     }
 

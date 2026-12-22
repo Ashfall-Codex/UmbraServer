@@ -94,7 +94,7 @@ public partial class MareHub
 
         var keys = await DbContext.Auth.AsNoTracking()
             .Where(a => a.UserUID == uid)
-            .Select(a => new { a.HashedKey, a.IsBanned, a.PrimaryUserUID })
+            .Select(a => new { a.HashedKey, a.KeyFingerprint, a.IsBanned, a.PrimaryUserUID })
             .ToListAsync(ct).ConfigureAwait(false);
         if (keys.Count == 0) return SessionRejection.KeyReplaced;
 
@@ -116,7 +116,7 @@ public partial class MareHub
 
         string? tokenFingerprint = FindClaim(MareClaimTypes.KeyFingerprint);
         if (!string.IsNullOrEmpty(tokenFingerprint)
-            && !keys.Exists(k => string.Equals(JwtPolicy.KeyFingerprint(k.HashedKey), tokenFingerprint, StringComparison.Ordinal)))
+            && !keys.Exists(k => string.Equals(k.KeyFingerprint ?? JwtPolicy.KeyFingerprint(k.HashedKey), tokenFingerprint, StringComparison.Ordinal)))
         {
             return SessionRejection.KeyReplaced;
         }

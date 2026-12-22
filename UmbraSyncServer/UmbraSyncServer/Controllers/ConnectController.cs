@@ -384,7 +384,8 @@ public sealed partial class ConnectController : ControllerBase
 
         var newAuth = new MareSynchronosShared.Models.Auth
         {
-            HashedKey = MareSynchronosShared.Utils.StringUtils.Sha256String(secretKey),
+            HashedKey = MareSynchronosShared.Utils.AuthKeys.StoredHashFromSecret(secretKey),
+            KeyFingerprint = MareSynchronosShared.Utils.AuthKeys.FingerprintFromSecret(secretKey),
             UserUID = target.UserUID,
             PrimaryUserUID = target.PrimaryUserUID,
             IsBanned = target.IsBanned,
@@ -494,6 +495,15 @@ public sealed partial class ConnectController : ControllerBase
         share.AllowedSyncshells.Clear();
         foreach (var gid in syncshells)
             share.AllowedSyncshells.Add(new MareSynchronosShared.Models.McdfShareAllowedGroup { ShareId = share.Id, AllowedGroupGid = gid });
+
+        var members = await _db.GroupPairs.AsNoTracking()
+            .Where(p => syncshells.Contains(p.GroupGID.ToUpper()))
+            .Select(p => p.GroupUserUID.ToUpper())
+            .ToListAsync(ct);
+        var allowed = individuals.Concat(members).Append(share.OwnerUID.ToUpperInvariant()).Distinct(StringComparer.Ordinal).ToList();
+        _db.McdfShareEnvelopes.RemoveRange(await _db.McdfShareEnvelopes
+            .Where(e => e.ShareId == shareId && !allowed.Contains(e.RecipientUid))
+            .ToListAsync(ct));
 
         await _db.SaveChangesAsync(ct);
         _logger.LogInformation("MCDF {shareId} mis à jour depuis Connect", shareId);

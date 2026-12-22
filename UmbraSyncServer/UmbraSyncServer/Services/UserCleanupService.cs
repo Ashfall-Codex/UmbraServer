@@ -1,4 +1,5 @@
-﻿using MareSynchronosShared.Data;
+﻿using UmbraSync.API.Dto.McdfShare;
+using MareSynchronosShared.Data;
 using MareSynchronosShared.Metrics;
 using MareSynchronosShared.Models;
 using MareSynchronosShared.Services;
@@ -184,6 +185,19 @@ public class UserCleanupService : IHostedService
         }
     }
 
+    private async Task CloseLegacyMcdfSharesAsync(MareDbContext dbContext, CancellationToken ct)
+    {
+        var legacy = dbContext.McdfShares.Where(s => s.Format == McdfShareFormats.Legacy && s.Salt.Length > 0);
+        var deleted = await legacy
+            .Where(s => !s.Envelopes.Any(e => e.RecipientUid == s.OwnerUID.ToUpper()))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        var converted = await legacy
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.Salt, Array.Empty<byte>()), ct).ConfigureAwait(false);
+
+        if (deleted > 0 || converted > 0)
+            _logger.LogInformation("MCDF legacy format closed: {converted} shares converted, {deleted} unconverted shares deleted", converted, deleted);
+    }
+
     private async Task PurgeExpiredMcdfShares(MareDbContext dbContext, CancellationToken ct)
     {
         try
@@ -201,6 +215,9 @@ public class UserCleanupService : IHostedService
 
             if (removed > 0)
                 _logger.LogInformation("Removed {count} expired MCDF shares", removed);
+
+            if (_mcdfStorage.LegacyFormatClosed)
+                await CloseLegacyMcdfSharesAsync(dbContext, ct).ConfigureAwait(false);
 
             // Les suppressions SQL (expiration, cascade à la suppression d'un compte) ne touchent pas au disque :
             // on balaie les fichiers sans partage en base (délai de grâce pour les uploads en cours).
