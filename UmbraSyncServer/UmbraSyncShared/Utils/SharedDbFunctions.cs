@@ -144,6 +144,11 @@ public static class SharedDbFunctions
             .Include(s => s.AllowedSyncshells)
             .Where(s => s.OwnerUID == uid).ToListAsync().ConfigureAwait(false));
 
+        dbContext.SharePlaces.RemoveRange(await dbContext.SharePlaces
+            .Include(p => p.AllowedIndividuals)
+            .Include(p => p.AllowedSyncshells)
+            .Where(p => p.OwnerUID == uid).ToListAsync().ConfigureAwait(false));
+
         dbContext.DecorCatalogFavorites.RemoveRange(await dbContext.DecorCatalogFavorites.Where(f => f.UserUID == uid).ToListAsync().ConfigureAwait(false));
         dbContext.DecorCatalogReports.RemoveRange(await dbContext.DecorCatalogReports.Where(r => r.ReportingUserUID == uid).ToListAsync().ConfigureAwait(false));
         dbContext.DecorCatalogEntries.RemoveRange(await dbContext.DecorCatalogEntries
@@ -187,6 +192,7 @@ public static class SharedDbFunctions
         dbContext.HousingShareAllowedUsers.RemoveRange(await dbContext.HousingShareAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
         dbContext.HousingScenarioAllowedUsers.RemoveRange(await dbContext.HousingScenarioAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
         dbContext.HousingScenarioAllowedEditors.RemoveRange(await dbContext.HousingScenarioAllowedEditors.Where(a => accessIdentifiers.Contains(a.EditorUid)).ToListAsync().ConfigureAwait(false));
+        dbContext.SharePlaceAllowedUsers.RemoveRange(await dbContext.SharePlaceAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
         dbContext.StageShareAllowedUsers.RemoveRange(await dbContext.StageShareAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
 
         dbContext.Permissions.RemoveRange(await dbContext.Permissions.Where(p => p.UserUID == uid || p.OtherUserUID == uid).ToListAsync().ConfigureAwait(false));

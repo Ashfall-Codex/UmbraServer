@@ -23,6 +23,8 @@ public class HousingShare
     public byte[] Nonce { get; set; } = Array.Empty<byte>();
     public byte[] Salt { get; set; } = Array.Empty<byte>();
     public byte[] Tag { get; set; } = Array.Empty<byte>();
+    public Guid? PlaceId { get; set; }
+    public SharePlace Place { get; set; }
     public DateTime CreatedUtc { get; set; }
     public DateTime? UpdatedUtc { get; set; }
     public ICollection<HousingShareAllowedUser> AllowedIndividuals { get; set; } = new HashSet<HousingShareAllowedUser>();

@@ -6,6 +6,7 @@ using UmbraSync.API.Dto.StageShare;
 using MareSynchronosServer.Utils;
 using MareSynchronosShared.Models;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace MareSynchronosServer.Hubs;
@@ -38,7 +39,7 @@ public partial class MareHub
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        var share = await DbContext.StageShares
+        var share = await DbContext.StageShares.AsSplitQuery()
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
             .SingleOrDefaultAsync(s => s.Id == dto.ShareId)
@@ -47,6 +48,13 @@ public partial class MareHub
         if (share != null && !string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal))
         {
             return;
+        }
+
+        var place = await GetPlaceForUploadAsync(dto.PlaceId, share?.PlaceId).ConfigureAwait(false);
+        if (PlaceIsMissing(dto.PlaceId, place))
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(dto.ShareId, "place introuvable"));
+            throw new HubException("Place not found");
         }
 
         var now = DateTime.UtcNow;
@@ -76,6 +84,13 @@ public partial class MareHub
         share.Tag = dto.Tag;
         share.UpdatedUtc = now;
 
+        share.PlaceId = place?.Id;
+        if (PlaceImposesAccess(place))
+        {
+            normalizedUsers = PlaceUsers(place!);
+            normalizedGroups = PlaceGroups(place!);
+        }
+
         share.AllowedIndividuals.Clear();
         foreach (var uid in normalizedUsers)
         {
@@ -104,7 +119,9 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(shareId));
 
-        var share = await DbContext.StageShares
+        var share = await DbContext.StageShares.AsSplitQuery()
+            .Include(s => s.Place!).ThenInclude(p => p.AllowedIndividuals)
+            .Include(s => s.Place!).ThenInclude(p => p.AllowedSyncshells)
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
             .SingleOrDefaultAsync(s => s.Id == shareId)
@@ -113,17 +130,11 @@ public partial class MareHub
         if (share == null) return null;
 
         bool isOwner = string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal);
-        if (!isOwner && StageShareHasAccessRestrictions(share))
+        if (!isOwner && !PlaceShowsDecor(share.Place)) return null;
+        if (!isOwner)
         {
-            var userGroups = await DbContext.GroupPairs.AsNoTracking()
-                .Where(p => p.GroupUserUID == UserUID)
-                .Select(p => p.GroupGID.ToUpperInvariant())
-                .ToListAsync().ConfigureAwait(false);
-
-            if (!StageShareAccessibleToUser(share, userGroups))
-            {
-                return null;
-            }
+            var reader = await LoadPlaceReaderAsync([share.Place]).ConfigureAwait(false);
+            if (!StageShareVisibleTo(share, reader)) return null;
         }
 
         return new StageSharePayloadDto
@@ -141,7 +152,7 @@ public partial class MareHub
     {
         _logger.LogCallInfo();
 
-        var shares = await DbContext.StageShares.AsNoTracking()
+        var shares = await DbContext.StageShares.AsNoTracking().AsSplitQuery()
             .Include(s => s.Owner)
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
@@ -159,7 +170,9 @@ public partial class MareHub
 
         long worldId = location.WorldId;
         int territoryId = location.TerritoryId;
-        var shares = await DbContext.StageShares.AsNoTracking()
+        var shares = await DbContext.StageShares.AsNoTracking().AsSplitQuery()
+            .Include(s => s.Place!).ThenInclude(p => p.AllowedIndividuals)
+            .Include(s => s.Place!).ThenInclude(p => p.AllowedSyncshells)
             .Include(s => s.Owner)
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
@@ -172,17 +185,14 @@ public partial class MareHub
             .OrderByDescending(s => s.CreatedUtc)
             .ToListAsync().ConfigureAwait(false);
 
-        var userGroups = await DbContext.GroupPairs.AsNoTracking()
-            .Where(p => p.GroupUserUID == UserUID)
-            .Select(p => p.GroupGID.ToUpperInvariant())
-            .ToListAsync().ConfigureAwait(false);
+        var reader = await LoadPlaceReaderAsync(shares.Select(s => s.Place)).ConfigureAwait(false);
 
         var accessible = shares.Where(s =>
         {
+            if (!PlaceShowsDecor(s.Place)) return false;
             bool isOwner = string.Equals(s.OwnerUID, UserUID, StringComparison.Ordinal);
             if (isOwner) return true;
-            if (!StageShareHasAccessRestrictions(s)) return true;
-            return StageShareAccessibleToUser(s, userGroups);
+            return StageShareVisibleTo(s, reader);
         }).ToList();
 
         return accessible.Select(s => MapStageShareEntryDto(s, string.Equals(s.OwnerUID, UserUID, StringComparison.Ordinal))).ToList();
@@ -193,7 +203,7 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto.ShareId));
 
-        var share = await DbContext.StageShares
+        var share = await DbContext.StageShares.AsSplitQuery()
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
             .Include(s => s.Owner)
@@ -215,6 +225,13 @@ public partial class MareHub
             .Select(NormalizeGroup)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+
+        var place = await GetPlaceForUploadAsync(null, share.PlaceId).ConfigureAwait(false);
+        if (PlaceImposesAccess(place))
+        {
+            normalizedUsers = PlaceUsers(place!);
+            normalizedGroups = PlaceGroups(place!);
+        }
 
         share.AllowedIndividuals.Clear();
         foreach (var uid in normalizedUsers)
@@ -265,15 +282,21 @@ public partial class MareHub
             IsOwner = isOwner,
             OwnerUid = share.OwnerUID,
             OwnerAlias = share.Owner?.Alias ?? string.Empty,
-            AllowedIndividuals = share.AllowedIndividuals.Select(i => i.AllowedIndividualUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
-            AllowedSyncshells = share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
+            AllowedIndividuals = isOwner ? share.AllowedIndividuals.Select(i => i.AllowedIndividualUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
+            AllowedSyncshells = isOwner ? share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
             StageName = share.StageName,
             StageFormatVersion = share.StageFormatVersion,
+            PlaceId = isOwner ? share.PlaceId : null,
         };
     }
 
     private static string Truncate(string value, int maxLength)
         => value.Length <= maxLength ? value : value[..maxLength];
+
+    private bool StageShareVisibleTo(StageShare share, PlaceReader reader)
+        => (PlaceImposesAccess(share.Place)
+            ? PlaceGrantsAccess(share.Place!, reader)
+            : !StageShareHasAccessRestrictions(share) || StageShareAccessibleToUser(share, reader.Groups));
 
     private static bool StageShareHasAccessRestrictions(StageShare share)
     {
