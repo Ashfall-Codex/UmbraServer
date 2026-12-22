@@ -1,7 +1,9 @@
 ﻿using MareSynchronosAuthService.Authentication;
 using MareSynchronosShared.Data;
 using MareSynchronosShared.Metrics;
+using MareSynchronosShared.Models;
 using MareSynchronosShared.Services;
+using MareSynchronosShared.Utils;
 using MareSynchronosShared.Utils.Configuration;
 using Microsoft.EntityFrameworkCore;
 
@@ -28,8 +30,12 @@ public class SecretKeyAuthenticatorService
     {
         _metrics.IncCounter(MetricsAPI.CounterAuthenticationRequests);
 
-        var authReply = await _mareDbContext.Auth.Include(a => a.User).AsNoTracking()
-            .SingleOrDefaultAsync(u => u.HashedKey == hashedSecretKey).ConfigureAwait(false);
+        string storedHash = AuthKeys.StoredHash(hashedSecretKey);
+        var authReply = await FindAuthAsync(storedHash).ConfigureAwait(false);
+        if (authReply == null && await UpgradeLegacyKeyAsync(hashedSecretKey, storedHash).ConfigureAwait(false))
+        {
+            authReply = await FindAuthAsync(storedHash).ConfigureAwait(false);
+        }
 
         if (authReply == null)
         {
@@ -52,6 +58,21 @@ public class SecretKeyAuthenticatorService
         _metrics.IncCounter(MetricsAPI.CounterAuthenticationSuccesses);
 
         return new(true, authReply.UserUID, authReply.User?.Alias ?? string.Empty, TempBan: false, banned);
+    }
+
+    private Task<Auth> FindAuthAsync(string storedHash)
+        => _mareDbContext.Auth.Include(a => a.User).AsNoTracking().SingleOrDefaultAsync(u => u.HashedKey == storedHash);
+
+    private async Task<bool> UpgradeLegacyKeyAsync(string clientHash, string storedHash)
+    {
+        string fingerprint = JwtPolicy.KeyFingerprint(clientHash);
+        int updated = await _mareDbContext.Auth
+            .Where(a => a.HashedKey == clientHash && a.KeyFingerprint == null)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(a => a.HashedKey, storedHash)
+                .SetProperty(a => a.KeyFingerprint, fingerprint)).ConfigureAwait(false);
+        if (updated > 0) _logger.LogInformation("Clé d'authentification convertie au nouveau format de stockage");
+        return updated > 0;
     }
 
     private int GetFailedAuthLimit()

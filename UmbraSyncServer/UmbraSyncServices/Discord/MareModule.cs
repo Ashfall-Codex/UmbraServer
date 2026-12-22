@@ -97,7 +97,8 @@ public class MareModule : InteractionModuleBase
 
                 var auth = new Auth()
                 {
-                    HashedKey = StringUtils.Sha256String(computedHash),
+                    HashedKey = AuthKeys.StoredHashFromSecret(computedHash),
+                    KeyFingerprint = AuthKeys.FingerprintFromSecret(computedHash),
                     User = user,
                 };
 
@@ -588,7 +589,8 @@ public class MareModule : InteractionModuleBase
         var computedHash = StringUtils.Sha256String(StringUtils.GenerateRandomString(64) + DateTime.UtcNow.ToString());
         var auth = new Auth()
         {
-            HashedKey = StringUtils.Sha256String(computedHash),
+            HashedKey = AuthKeys.StoredHashFromSecret(computedHash),
+            KeyFingerprint = AuthKeys.FingerprintFromSecret(computedHash),
             User = newUser,
             PrimaryUserUID = lodestoneAuth.User.UID,
             UserUID = newUser.UID
@@ -636,7 +638,8 @@ public class MareModule : InteractionModuleBase
             var computedHash = StringUtils.Sha256String(StringUtils.GenerateRandomString(64) + DateTime.UtcNow.ToString());
             var auth = new Auth()
             {
-                HashedKey = StringUtils.Sha256String(computedHash),
+                HashedKey = AuthKeys.StoredHashFromSecret(computedHash),
+                KeyFingerprint = AuthKeys.FingerprintFromSecret(computedHash),
                 User = newUser,
             };
 
@@ -739,7 +742,6 @@ public class MareModule : InteractionModuleBase
         }
         eb.AddField("Last Online (UTC)", dbUser.LastLoggedIn.ToString("U"));
         eb.AddField("Currently online ", !string.IsNullOrEmpty(identity));
-        eb.AddField("Hashed Secret Key", auth.HashedKey);
         eb.AddField("Joined Syncshells", groupsJoined.Count);
         eb.AddField("Owned Syncshells", groups.Count);
         foreach (var group in groups)
@@ -802,7 +804,8 @@ public class MareModule : InteractionModuleBase
                     computedHash = StringUtils.Sha256String(StringUtils.GenerateRandomString(64) + DateTime.UtcNow.ToString());
                     auth = new Auth()
                     {
-                        HashedKey = StringUtils.Sha256String(computedHash),
+                        HashedKey = AuthKeys.StoredHashFromSecret(computedHash),
+                        KeyFingerprint = AuthKeys.FingerprintFromSecret(computedHash),
                         User = existingLodestoneAuth.User,
                     };
 
@@ -824,7 +827,8 @@ public class MareModule : InteractionModuleBase
                     computedHash = StringUtils.Sha256String(StringUtils.GenerateRandomString(64) + DateTime.UtcNow.ToString());
                     auth = new Auth()
                     {
-                        HashedKey = StringUtils.Sha256String(computedHash),
+                        HashedKey = AuthKeys.StoredHashFromSecret(computedHash),
+                        KeyFingerprint = AuthKeys.FingerprintFromSecret(computedHash),
                         User = previousAuth.User,
                         PrimaryUserUID = existingLodestoneAuth.User.UID
                     };
@@ -1196,7 +1200,8 @@ public class MareModule : InteractionModuleBase
                     var computedHash = StringUtils.Sha256String(StringUtils.GenerateRandomString(64) + DateTime.UtcNow.ToString());
                     var auth = new Auth()
                     {
-                        HashedKey = StringUtils.Sha256String(computedHash),
+                        HashedKey = AuthKeys.StoredHashFromSecret(computedHash),
+                        KeyFingerprint = AuthKeys.FingerprintFromSecret(computedHash),
                         User = existingLodestoneAuth.User,
                     };
 
@@ -1281,7 +1286,8 @@ public class MareModule : InteractionModuleBase
                     var computedHash = StringUtils.Sha256String(StringUtils.GenerateRandomString(64) + DateTime.UtcNow.ToString());
                     var auth = new Auth()
                     {
-                        HashedKey = StringUtils.Sha256String(computedHash),
+                        HashedKey = AuthKeys.StoredHashFromSecret(computedHash),
+                        KeyFingerprint = AuthKeys.FingerprintFromSecret(computedHash),
                         User = user,
                     };
 

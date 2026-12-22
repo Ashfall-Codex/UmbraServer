@@ -10,6 +10,9 @@ public class Auth
     [MaxLength(64)]
     public string HashedKey { get; set; } = string.Empty;
 
+    [MaxLength(16)]
+    public string? KeyFingerprint { get; set; }
+
     public string UserUID { get; set; } = string.Empty;
     public User User { get; set; } = null!;
     public bool IsBanned { get; set; }

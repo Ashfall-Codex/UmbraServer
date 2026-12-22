@@ -59,6 +59,8 @@ public class MareDbContext : DbContext
     public DbSet<McdfShare> McdfShares { get; set; }
     public DbSet<McdfShareAllowedUser> McdfShareAllowedUsers { get; set; }
     public DbSet<McdfShareAllowedGroup> McdfShareAllowedGroups { get; set; }
+    public DbSet<McdfShareEnvelope> McdfShareEnvelopes { get; set; }
+    public DbSet<UserShareKey> UserShareKeys { get; set; }
     public DbSet<GroupProfile> GroupProfiles { get; set; }
     public DbSet<HousingShare> HousingShares { get; set; }
     public DbSet<HousingShareAllowedUser> HousingShareAllowedUsers { get; set; }
@@ -270,6 +272,16 @@ public class MareDbContext : DbContext
         mb.Entity<McdfShareAllowedGroup>().ToTable("mcdf_share_allowed_groups");
         mb.Entity<McdfShareAllowedGroup>().HasKey(g => new { g.ShareId, g.AllowedGroupGid });
         mb.Entity<McdfShareAllowedGroup>().HasIndex(g => g.AllowedGroupGid);
+
+        mb.Entity<McdfShare>().Property(s => s.Format).HasColumnType("integer").HasDefaultValue(1);
+        mb.Entity<McdfShare>().HasMany(s => s.Envelopes).WithOne(e => e.Share).HasForeignKey(e => e.ShareId).OnDelete(DeleteBehavior.Cascade);
+
+        mb.Entity<McdfShareEnvelope>().ToTable("mcdf_share_envelopes");
+        mb.Entity<McdfShareEnvelope>().HasKey(e => new { e.ShareId, e.RecipientUid });
+        mb.Entity<McdfShareEnvelope>().HasIndex(e => e.RecipientUid);
+
+        mb.Entity<UserShareKey>().ToTable("user_share_keys");
+        mb.Entity<UserShareKey>().HasOne(k => k.User).WithOne().HasForeignKey<UserShareKey>(k => k.UserUID).OnDelete(DeleteBehavior.Cascade);
     }
 
     private static void ConfigureHousingShareEntities(ModelBuilder mb)

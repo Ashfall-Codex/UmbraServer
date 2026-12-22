@@ -17,7 +17,7 @@ namespace MareSynchronosServer.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -32,6 +32,11 @@ namespace MareSynchronosServer.Migrations
                     b.Property<bool>("IsBanned")
                         .HasColumnType("boolean")
                         .HasColumnName("is_banned");
+
+                    b.Property<string>("KeyFingerprint")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("key_fingerprint");
 
                     b.Property<string>("PrimaryUserUID")
                         .HasColumnType("character varying(10)")
@@ -1616,6 +1621,12 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at_utc");
 
+                    b.Property<int>("Format")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("format");
+
                     b.Property<bool>("IsFileBacked")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -1690,6 +1701,34 @@ namespace MareSynchronosServer.Migrations
                         .HasDatabaseName("ix_mcdf_share_allowed_users_allowed_individual_uid");
 
                     b.ToTable("mcdf_share_allowed_users", (string)null);
+                });
+
+            modelBuilder.Entity("MareSynchronosShared.Models.McdfShareEnvelope", b =>
+                {
+                    b.Property<Guid>("ShareId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("share_id");
+
+                    b.Property<string>("RecipientUid")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("recipient_uid");
+
+                    b.Property<byte[]>("Data")
+                        .HasColumnType("bytea")
+                        .HasColumnName("data");
+
+                    b.Property<byte[]>("KeyId")
+                        .HasColumnType("bytea")
+                        .HasColumnName("key_id");
+
+                    b.HasKey("ShareId", "RecipientUid")
+                        .HasName("pk_mcdf_share_envelopes");
+
+                    b.HasIndex("RecipientUid")
+                        .HasDatabaseName("ix_mcdf_share_envelopes_recipient_uid");
+
+                    b.ToTable("mcdf_share_envelopes", (string)null);
                 });
 
             modelBuilder.Entity("MareSynchronosShared.Models.Slot", b =>
@@ -2100,6 +2139,27 @@ namespace MareSynchronosServer.Migrations
                         .HasDatabaseName("ix_user_profile_data_reports_reporting_user_uid");
 
                     b.ToTable("user_profile_data_reports", (string)null);
+                });
+
+            modelBuilder.Entity("MareSynchronosShared.Models.UserShareKey", b =>
+                {
+                    b.Property<string>("UserUID")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("user_uid");
+
+                    b.Property<byte[]>("PublicKey")
+                        .HasColumnType("bytea")
+                        .HasColumnName("public_key");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_utc");
+
+                    b.HasKey("UserUID")
+                        .HasName("pk_user_share_keys");
+
+                    b.ToTable("user_share_keys", (string)null);
                 });
 
             modelBuilder.Entity("MareSynchronosShared.Models.WildRpAnnouncement", b =>
@@ -2681,6 +2741,18 @@ namespace MareSynchronosServer.Migrations
                     b.Navigation("Share");
                 });
 
+            modelBuilder.Entity("MareSynchronosShared.Models.McdfShareEnvelope", b =>
+                {
+                    b.HasOne("MareSynchronosShared.Models.McdfShare", "Share")
+                        .WithMany("Envelopes")
+                        .HasForeignKey("ShareId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_mcdf_share_envelopes_mcdf_shares_share_id");
+
+                    b.Navigation("Share");
+                });
+
             modelBuilder.Entity("MareSynchronosShared.Models.Slot", b =>
                 {
                     b.HasOne("MareSynchronosShared.Models.Group", "Group")
@@ -2811,6 +2883,18 @@ namespace MareSynchronosServer.Migrations
                     b.Navigation("ReportingUser");
                 });
 
+            modelBuilder.Entity("MareSynchronosShared.Models.UserShareKey", b =>
+                {
+                    b.HasOne("MareSynchronosShared.Models.User", "User")
+                        .WithOne()
+                        .HasForeignKey("MareSynchronosShared.Models.UserShareKey", "UserUID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_share_keys_users_user_uid");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("MareSynchronosShared.Models.WildRpAnnouncement", b =>
                 {
                     b.HasOne("MareSynchronosShared.Models.CharacterRpProfileData", "RpProfile")
@@ -2877,6 +2961,8 @@ namespace MareSynchronosServer.Migrations
                     b.Navigation("AllowedIndividuals");
 
                     b.Navigation("AllowedSyncshells");
+
+                    b.Navigation("Envelopes");
                 });
 
             modelBuilder.Entity("MareSynchronosShared.Models.StageShare", b =>

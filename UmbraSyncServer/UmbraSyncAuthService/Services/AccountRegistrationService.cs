@@ -70,7 +70,8 @@ public class AccountRegistrationService
 
         var auth = new Auth()
         {
-            HashedKey = hashedSecretKey,
+            HashedKey = AuthKeys.StoredHash(hashedSecretKey),
+            KeyFingerprint = JwtPolicy.KeyFingerprint(hashedSecretKey),
             User = user,
         };
 

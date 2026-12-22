@@ -9,6 +9,7 @@ public partial class MareHub
 {
     private const string EncryptedContentNotice =
         "Le contenu des partages (MCDF, agencements de logement, scénarios PNJ) est stocké sous forme chiffrée. "
+        + "Seuls les MCDF envoyés avec l'option de chiffrement de bout en bout sont illisibles pour le serveur ; pour les autres partages, il détient de quoi les déchiffrer. "
         + "Cet export n'en fournit que les métadonnées ; le contenu lui-même reste disponible depuis votre client, qui en est la source.";
 
     private const string TechnicalLogsNotice =
