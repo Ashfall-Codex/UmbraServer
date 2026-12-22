@@ -1347,6 +1347,10 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("character varying(10)")
                         .HasColumnName("owner_uid");
 
+                    b.Property<Guid?>("PlaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("place_id");
+
                     b.Property<long>("RoomId")
                         .HasColumnType("bigint")
                         .HasColumnName("room_id");
@@ -1380,6 +1384,9 @@ namespace MareSynchronosServer.Migrations
 
                     b.HasIndex("OwnerUID")
                         .HasDatabaseName("ix_housing_scenarios_owner_uid");
+
+                    b.HasIndex("PlaceId")
+                        .HasDatabaseName("ix_housing_scenarios_place_id");
 
                     b.HasIndex("ServerId", "TerritoryId", "DivisionId", "WardId", "HouseId")
                         .HasDatabaseName("ix_housing_scenarios_server_id_territory_id_division_id_ward_i");
@@ -1487,6 +1494,10 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("character varying(10)")
                         .HasColumnName("owner_uid");
 
+                    b.Property<Guid?>("PlaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("place_id");
+
                     b.Property<long>("RoomId")
                         .HasColumnType("bigint")
                         .HasColumnName("room_id");
@@ -1520,6 +1531,9 @@ namespace MareSynchronosServer.Migrations
 
                     b.HasIndex("OwnerUID")
                         .HasDatabaseName("ix_housing_shares_owner_uid");
+
+                    b.HasIndex("PlaceId")
+                        .HasDatabaseName("ix_housing_shares_place_id");
 
                     b.HasIndex("ServerId", "TerritoryId", "DivisionId", "WardId", "HouseId")
                         .HasDatabaseName("ix_housing_shares_server_id_territory_id_division_id_ward_id_h");
@@ -1750,6 +1764,160 @@ namespace MareSynchronosServer.Migrations
                     b.ToTable("mcdf_share_envelopes", (string)null);
                 });
 
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlace", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Audience")
+                        .HasColumnType("integer")
+                        .HasColumnName("audience");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_utc");
+
+                    b.Property<bool>("DecorEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("decor_enabled");
+
+                    b.Property<long>("DivisionId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("division_id");
+
+                    b.Property<bool>("FurnitureEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("furniture_enabled");
+
+                    b.Property<bool>("HasStageLocation")
+                        .HasColumnType("boolean")
+                        .HasColumnName("has_stage_location");
+
+                    b.Property<long>("HouseId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("house_id");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer")
+                        .HasColumnName("kind");
+
+                    b.Property<long>("MapId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("map_id");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("name");
+
+                    b.Property<bool>("NpcEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("npc_enabled");
+
+                    b.Property<string>("OwnerUID")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("owner_uid");
+
+                    b.Property<long>("RoomId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("room_id");
+
+                    b.Property<long>("ServerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("server_id");
+
+                    b.Property<int>("StageDivisionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("stage_division_id");
+
+                    b.Property<int>("StageHouseId")
+                        .HasColumnType("integer")
+                        .HasColumnName("stage_house_id");
+
+                    b.Property<int>("StageRoomId")
+                        .HasColumnType("integer")
+                        .HasColumnName("stage_room_id");
+
+                    b.Property<int>("StageTerritoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("stage_territory_id");
+
+                    b.Property<int>("StageWardId")
+                        .HasColumnType("integer")
+                        .HasColumnName("stage_ward_id");
+
+                    b.Property<long>("StageWorldId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("stage_world_id");
+
+                    b.Property<long>("TerritoryId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("territory_id");
+
+                    b.Property<DateTime?>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_utc");
+
+                    b.Property<long>("WardId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("ward_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_share_places");
+
+                    b.HasIndex("OwnerUID")
+                        .HasDatabaseName("ix_share_places_owner_uid");
+
+                    b.ToTable("share_places", (string)null);
+                });
+
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlaceAllowedGroup", b =>
+                {
+                    b.Property<Guid>("PlaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("place_id");
+
+                    b.Property<string>("AllowedGroupGid")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("allowed_group_gid");
+
+                    b.HasKey("PlaceId", "AllowedGroupGid")
+                        .HasName("pk_share_place_allowed_groups");
+
+                    b.HasIndex("AllowedGroupGid")
+                        .HasDatabaseName("ix_share_place_allowed_groups_allowed_group_gid");
+
+                    b.ToTable("share_place_allowed_groups", (string)null);
+                });
+
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlaceAllowedUser", b =>
+                {
+                    b.Property<Guid>("PlaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("place_id");
+
+                    b.Property<string>("AllowedIndividualUid")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("allowed_individual_uid");
+
+                    b.HasKey("PlaceId", "AllowedIndividualUid")
+                        .HasName("pk_share_place_allowed_users");
+
+                    b.HasIndex("AllowedIndividualUid")
+                        .HasDatabaseName("ix_share_place_allowed_users_allowed_individual_uid");
+
+                    b.ToTable("share_place_allowed_users", (string)null);
+                });
+
             modelBuilder.Entity("MareSynchronosShared.Models.Slot", b =>
                 {
                     b.Property<Guid>("SlotId")
@@ -1858,6 +2026,10 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("character varying(10)")
                         .HasColumnName("owner_uid");
 
+                    b.Property<Guid?>("PlaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("place_id");
+
                     b.Property<int>("RoomId")
                         .HasColumnType("integer")
                         .HasColumnName("room_id");
@@ -1900,6 +2072,9 @@ namespace MareSynchronosServer.Migrations
 
                     b.HasIndex("OwnerUID")
                         .HasDatabaseName("ix_stage_shares_owner_uid");
+
+                    b.HasIndex("PlaceId")
+                        .HasDatabaseName("ix_stage_shares_place_id");
 
                     b.HasIndex("WorldId", "TerritoryId", "WardId", "DivisionId", "HouseId", "RoomId")
                         .HasDatabaseName("ix_stage_shares_world_id_territory_id_ward_id_division_id_hous");
@@ -2641,7 +2816,15 @@ namespace MareSynchronosServer.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_housing_scenarios_users_owner_uid");
 
+                    b.HasOne("MareSynchronosShared.Models.SharePlace", "Place")
+                        .WithMany()
+                        .HasForeignKey("PlaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_housing_scenarios_share_places_place_id");
+
                     b.Navigation("Owner");
+
+                    b.Navigation("Place");
                 });
 
             modelBuilder.Entity("MareSynchronosShared.Models.HousingScenarioAllowedEditor", b =>
@@ -2688,7 +2871,15 @@ namespace MareSynchronosServer.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_housing_shares_users_owner_uid");
 
+                    b.HasOne("MareSynchronosShared.Models.SharePlace", "Place")
+                        .WithMany()
+                        .HasForeignKey("PlaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_housing_shares_share_places_place_id");
+
                     b.Navigation("Owner");
+
+                    b.Navigation("Place");
                 });
 
             modelBuilder.Entity("MareSynchronosShared.Models.HousingShareAllowedGroup", b =>
@@ -2772,6 +2963,41 @@ namespace MareSynchronosServer.Migrations
                     b.Navigation("Share");
                 });
 
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlace", b =>
+                {
+                    b.HasOne("MareSynchronosShared.Models.User", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerUID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_share_places_users_owner_uid");
+
+                    b.Navigation("Owner");
+                });
+
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlaceAllowedGroup", b =>
+                {
+                    b.HasOne("MareSynchronosShared.Models.SharePlace", "Place")
+                        .WithMany("AllowedSyncshells")
+                        .HasForeignKey("PlaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_share_place_allowed_groups_share_places_place_id");
+
+                    b.Navigation("Place");
+                });
+
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlaceAllowedUser", b =>
+                {
+                    b.HasOne("MareSynchronosShared.Models.SharePlace", "Place")
+                        .WithMany("AllowedIndividuals")
+                        .HasForeignKey("PlaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_share_place_allowed_users_share_places_place_id");
+
+                    b.Navigation("Place");
+                });
+
             modelBuilder.Entity("MareSynchronosShared.Models.Slot", b =>
                 {
                     b.HasOne("MareSynchronosShared.Models.Group", "Group")
@@ -2792,7 +3018,15 @@ namespace MareSynchronosServer.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_stage_shares_users_owner_uid");
 
+                    b.HasOne("MareSynchronosShared.Models.SharePlace", "Place")
+                        .WithMany()
+                        .HasForeignKey("PlaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_stage_shares_share_places_place_id");
+
                     b.Navigation("Owner");
+
+                    b.Navigation("Place");
                 });
 
             modelBuilder.Entity("MareSynchronosShared.Models.StageShareAllowedGroup", b =>
@@ -2982,6 +3216,13 @@ namespace MareSynchronosServer.Migrations
                     b.Navigation("AllowedSyncshells");
 
                     b.Navigation("Envelopes");
+                });
+
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlace", b =>
+                {
+                    b.Navigation("AllowedIndividuals");
+
+                    b.Navigation("AllowedSyncshells");
                 });
 
             modelBuilder.Entity("MareSynchronosShared.Models.StageShare", b =>

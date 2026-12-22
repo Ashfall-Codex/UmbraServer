@@ -25,6 +25,8 @@ public class StageShare
     public byte[] Nonce { get; set; } = Array.Empty<byte>();
     public byte[] Salt { get; set; } = Array.Empty<byte>();
     public byte[] Tag { get; set; } = Array.Empty<byte>();
+    public Guid? PlaceId { get; set; }
+    public SharePlace Place { get; set; }
     public DateTime CreatedUtc { get; set; }
     public DateTime? UpdatedUtc { get; set; }
     public ICollection<StageShareAllowedUser> AllowedIndividuals { get; set; } = new HashSet<StageShareAllowedUser>();

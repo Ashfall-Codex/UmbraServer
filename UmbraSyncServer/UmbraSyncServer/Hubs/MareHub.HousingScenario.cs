@@ -29,7 +29,7 @@ public partial class MareHub
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        var share = await DbContext.HousingScenarios
+        var share = await DbContext.HousingScenarios.AsSplitQuery()
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
             .Include(s => s.AllowedEditors)
@@ -54,6 +54,13 @@ public partial class MareHub
             };
         }
 
+        var place = isOwner ? await GetPlaceForUploadAsync(dto.PlaceId, share?.PlaceId).ConfigureAwait(false) : null;
+        if (isOwner && PlaceIsMissing(dto.PlaceId, place))
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(dto.ShareId, "place introuvable"));
+            return new HousingScenarioUploadResultDto { Status = HousingScenarioUploadStatus.Forbidden };
+        }
+
         var now = DateTime.UtcNow;
         if (share == null)
         {
@@ -66,7 +73,7 @@ public partial class MareHub
             DbContext.HousingScenarios.Add(share);
         }
 
-        share.Description = dto.Description ?? string.Empty;
+        if (isOwner || !string.IsNullOrWhiteSpace(dto.Description)) share.Description = dto.Description ?? string.Empty;
         share.CipherData = dto.CipherData ?? Array.Empty<byte>();
         share.Nonce = dto.Nonce ?? Array.Empty<byte>();
         share.Salt = dto.Salt ?? Array.Empty<byte>();
@@ -83,6 +90,13 @@ public partial class MareHub
             share.WardId = dto.Location.WardId;
             share.HouseId = dto.Location.HouseId;
             share.RoomId = dto.Location.RoomId;
+
+            share.PlaceId = place?.Id;
+            if (PlaceImposesAccess(place))
+            {
+                normalizedUsers = PlaceUsers(place!);
+                normalizedGroups = PlaceGroups(place!);
+            }
 
             share.AllowedIndividuals.Clear();
             foreach (var uid in normalizedUsers)
@@ -121,7 +135,9 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(shareId));
 
-        var share = await DbContext.HousingScenarios
+        var share = await DbContext.HousingScenarios.AsSplitQuery()
+            .Include(s => s.Place!).ThenInclude(p => p.AllowedIndividuals)
+            .Include(s => s.Place!).ThenInclude(p => p.AllowedSyncshells)
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
             .Include(s => s.AllowedEditors)
@@ -131,17 +147,11 @@ public partial class MareHub
         if (share == null) return null;
 
         bool isOwner = string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal);
-        if (!isOwner && HousingScenarioHasAccessRestrictions(share))
+        if (!isOwner && !HousingScenarioIsEditor(share) && !PlaceShowsNpcs(share.Place)) return null;
+        if (!isOwner)
         {
-            var userGroups = await DbContext.GroupPairs.AsNoTracking()
-                .Where(p => p.GroupUserUID == UserUID)
-                .Select(p => p.GroupGID.ToUpperInvariant())
-                .ToListAsync().ConfigureAwait(false);
-
-            if (!HousingScenarioAccessibleToUser(share, userGroups))
-            {
-                return null;
-            }
+            var reader = await LoadPlaceReaderAsync([share.Place]).ConfigureAwait(false);
+            if (!HousingScenarioVisibleTo(share, reader)) return null;
         }
 
         return new HousingScenarioPayloadDto
@@ -159,7 +169,7 @@ public partial class MareHub
     {
         _logger.LogCallInfo();
 
-        var shares = await DbContext.HousingScenarios.AsNoTracking()
+        var shares = await DbContext.HousingScenarios.AsNoTracking().AsSplitQuery()
             .Include(s => s.Owner)
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
@@ -181,7 +191,7 @@ public partial class MareHub
     {
         _logger.LogCallInfo();
 
-        var shares = await DbContext.HousingScenarios.AsNoTracking()
+        var shares = await DbContext.HousingScenarios.AsNoTracking().AsSplitQuery()
             .Include(s => s.Owner)
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
@@ -199,7 +209,9 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(location.ServerId, location.TerritoryId));
 
-        var shares = await DbContext.HousingScenarios.AsNoTracking()
+        var shares = await DbContext.HousingScenarios.AsNoTracking().AsSplitQuery()
+            .Include(s => s.Place!).ThenInclude(p => p.AllowedIndividuals)
+            .Include(s => s.Place!).ThenInclude(p => p.AllowedSyncshells)
             .Include(s => s.Owner)
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
@@ -213,17 +225,14 @@ public partial class MareHub
             .OrderByDescending(s => s.CreatedUtc)
             .ToListAsync().ConfigureAwait(false);
 
-        var userGroups = await DbContext.GroupPairs.AsNoTracking()
-            .Where(p => p.GroupUserUID == UserUID)
-            .Select(p => p.GroupGID.ToUpperInvariant())
-            .ToListAsync().ConfigureAwait(false);
+        var reader = await LoadPlaceReaderAsync(shares.Select(s => s.Place)).ConfigureAwait(false);
 
         var accessible = shares.Where(s =>
         {
+            if (!PlaceShowsNpcs(s.Place)) return false;
             bool isOwner = string.Equals(s.OwnerUID, UserUID, StringComparison.Ordinal);
             if (isOwner) return true;
-            if (!HousingScenarioHasAccessRestrictions(s)) return true;
-            return HousingScenarioAccessibleToUser(s, userGroups);
+            return HousingScenarioVisibleTo(s, reader);
         }).ToList();
 
         return accessible.Select(s =>
@@ -239,7 +248,7 @@ public partial class MareHub
         _logger.LogCallInfo(MareHubLogger.Args(dto.ShareId));
 
         // Réservé au propriétaire : description, autorisations et délégations sont son domaine.
-        var share = await DbContext.HousingScenarios
+        var share = await DbContext.HousingScenarios.AsSplitQuery()
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
             .Include(s => s.AllowedEditors)
@@ -262,6 +271,13 @@ public partial class MareHub
             .Select(NormalizeGroup)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+
+        var place = await GetPlaceForUploadAsync(null, share.PlaceId).ConfigureAwait(false);
+        if (PlaceImposesAccess(place))
+        {
+            normalizedUsers = PlaceUsers(place!);
+            normalizedGroups = PlaceGroups(place!);
+        }
 
         share.AllowedIndividuals.Clear();
         foreach (var uid in normalizedUsers)
@@ -346,13 +362,19 @@ public partial class MareHub
             IsOwner = isOwner,
             OwnerUid = share.OwnerUID,
             OwnerAlias = share.Owner?.Alias ?? string.Empty,
-            AllowedIndividuals = share.AllowedIndividuals.Select(i => i.AllowedIndividualUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
-            AllowedSyncshells = share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
-            AllowedEditors = share.AllowedEditors.Select(e => e.EditorUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
+            AllowedIndividuals = isOwner ? share.AllowedIndividuals.Select(i => i.AllowedIndividualUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
+            AllowedSyncshells = isOwner ? share.AllowedSyncshells.Select(g => g.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
+            AllowedEditors = isOwner ? share.AllowedEditors.Select(e => e.EditorUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList() : [],
             CanEdit = canEdit,
             ContentRevision = share.ContentRevision,
+            PlaceId = isOwner ? share.PlaceId : null,
         };
     }
+
+    private bool HousingScenarioVisibleTo(HousingScenario share, PlaceReader reader)
+        => HousingScenarioIsEditor(share) || (PlaceImposesAccess(share.Place)
+            ? PlaceGrantsAccess(share.Place!, reader)
+            : !HousingScenarioHasAccessRestrictions(share) || HousingScenarioAccessibleToUser(share, reader.Groups));
 
     private static bool HousingScenarioHasAccessRestrictions(HousingScenario share)
     {

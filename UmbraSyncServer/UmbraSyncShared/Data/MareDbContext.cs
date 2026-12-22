@@ -70,6 +70,9 @@ public class MareDbContext : DbContext
     public DbSet<HousingScenarioAllowedGroup> HousingScenarioAllowedGroups { get; set; }
     public DbSet<HousingScenarioAllowedEditor> HousingScenarioAllowedEditors { get; set; }
     public DbSet<StageShare> StageShares { get; set; }
+    public DbSet<SharePlace> SharePlaces { get; set; }
+    public DbSet<SharePlaceAllowedUser> SharePlaceAllowedUsers { get; set; }
+    public DbSet<SharePlaceAllowedGroup> SharePlaceAllowedGroups { get; set; }
     public DbSet<StageShareAllowedUser> StageShareAllowedUsers { get; set; }
     public DbSet<StageShareAllowedGroup> StageShareAllowedGroups { get; set; }
     public DbSet<DecorCatalogEntry> DecorCatalogEntries { get; set; }
@@ -94,6 +97,7 @@ public class MareDbContext : DbContext
         ConfigureHousingShareEntities(mb);
         ConfigureHousingScenarioEntities(mb);
         ConfigureStageShareEntities(mb);
+        ConfigureSharePlaceEntities(mb);
         ConfigureDecorCatalogEntities(mb);
         ConfigureEstablishmentEntities(mb);
         ConfigureWildRpEntities(mb);
@@ -343,6 +347,36 @@ public class MareDbContext : DbContext
         mb.Entity<DecorCatalogReport>().HasOne(r => r.ReportingUser).WithMany().HasForeignKey(r => r.ReportingUserUID).OnDelete(DeleteBehavior.Cascade);
         mb.Entity<DecorCatalogReport>().Property(r => r.Reason).HasColumnType("text");
         mb.Entity<DecorCatalogReport>().Property(r => r.ReportDate).HasColumnType("timestamp with time zone");
+    }
+
+    private static void ConfigureSharePlaceEntities(ModelBuilder mb)
+    {
+        mb.Entity<SharePlace>().ToTable("share_places");
+        mb.Entity<SharePlace>().HasIndex(p => p.OwnerUID);
+        mb.Entity<SharePlace>().HasOne(p => p.Owner).WithMany().HasForeignKey(p => p.OwnerUID).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<SharePlace>().Property(p => p.ServerId).HasColumnType("bigint");
+        mb.Entity<SharePlace>().Property(p => p.MapId).HasColumnType("bigint");
+        mb.Entity<SharePlace>().Property(p => p.TerritoryId).HasColumnType("bigint");
+        mb.Entity<SharePlace>().Property(p => p.DivisionId).HasColumnType("bigint");
+        mb.Entity<SharePlace>().Property(p => p.WardId).HasColumnType("bigint");
+        mb.Entity<SharePlace>().Property(p => p.HouseId).HasColumnType("bigint");
+        mb.Entity<SharePlace>().Property(p => p.RoomId).HasColumnType("bigint");
+        mb.Entity<SharePlace>().Property(p => p.CreatedUtc).HasColumnType("timestamp with time zone");
+        mb.Entity<SharePlace>().Property(p => p.UpdatedUtc).HasColumnType("timestamp with time zone");
+        mb.Entity<SharePlace>().HasMany(p => p.AllowedIndividuals).WithOne(a => a.Place).HasForeignKey(a => a.PlaceId).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<SharePlace>().HasMany(p => p.AllowedSyncshells).WithOne(a => a.Place).HasForeignKey(a => a.PlaceId).OnDelete(DeleteBehavior.Cascade);
+
+        mb.Entity<SharePlaceAllowedUser>().ToTable("share_place_allowed_users");
+        mb.Entity<SharePlaceAllowedUser>().HasKey(u => new { u.PlaceId, u.AllowedIndividualUid });
+        mb.Entity<SharePlaceAllowedUser>().HasIndex(u => u.AllowedIndividualUid);
+
+        mb.Entity<SharePlaceAllowedGroup>().ToTable("share_place_allowed_groups");
+        mb.Entity<SharePlaceAllowedGroup>().HasKey(g => new { g.PlaceId, g.AllowedGroupGid });
+        mb.Entity<SharePlaceAllowedGroup>().HasIndex(g => g.AllowedGroupGid);
+
+        mb.Entity<HousingShare>().HasOne(s => s.Place).WithMany().HasForeignKey(s => s.PlaceId).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<HousingScenario>().HasOne(s => s.Place).WithMany().HasForeignKey(s => s.PlaceId).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<StageShare>().HasOne(s => s.Place).WithMany().HasForeignKey(s => s.PlaceId).OnDelete(DeleteBehavior.Cascade);
     }
 
     private static void ConfigureStageShareEntities(ModelBuilder mb)

@@ -148,6 +148,37 @@ public partial class MareHub
             })
             .ToListAsync().ConfigureAwait(false);
 
+        var places = await DbContext.SharePlaces.AsNoTracking()
+            .Where(p => p.OwnerUID == UserUID)
+            .Select(p => new RgpdPlaceSummaryDto
+            {
+                Id = p.Id,
+                Name = p.Name,
+                Kind = p.Kind,
+                CreatedUtc = p.CreatedUtc,
+                UpdatedUtc = p.UpdatedUtc,
+                IsActive = p.IsActive,
+                FurnitureEnabled = p.FurnitureEnabled,
+                NpcEnabled = p.NpcEnabled,
+                DecorEnabled = p.DecorEnabled,
+                Audience = p.Audience,
+                AllowedUIDs = p.AllowedIndividuals.Select(a => a.AllowedIndividualUid).ToList(),
+                AllowedGIDs = p.AllowedSyncshells.Select(a => a.AllowedGroupGid).ToList(),
+                ServerId = p.ServerId,
+                TerritoryId = p.TerritoryId,
+                WardId = p.WardId,
+                HouseId = p.HouseId,
+                RoomId = p.RoomId,
+                DivisionId = p.DivisionId,
+                StageWorldId = p.StageWorldId,
+                StageTerritoryId = p.StageTerritoryId,
+                StageWardId = p.StageWardId,
+                StageDivisionId = p.StageDivisionId,
+                StageHouseId = p.StageHouseId,
+                StageRoomId = p.StageRoomId,
+            })
+            .ToListAsync().ConfigureAwait(false);
+
         var stageShares = await DbContext.StageShares.AsNoTracking()
             .Include(s => s.AllowedIndividuals)
             .Include(s => s.AllowedSyncshells)
@@ -249,6 +280,7 @@ public partial class MareHub
             HousingScenarios = housingScenarios,
             StageShareCount = stageShares.Count,
             StageShares = stageShares,
+            Places = places,
             EstablishmentCount = establishments.Count,
             Establishments = establishments,
             WildRpAnnouncementCount = wildRp.Count,
