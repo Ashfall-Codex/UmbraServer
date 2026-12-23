@@ -35,6 +35,8 @@ public partial class MareHub
             query = query.Where(e => e.OwnerUID == uid);
         if (dto.OnlyFavorites)
             query = query.Where(e => e.Favorites.Any(f => f.UserUID == uid));
+        if (dto.Territory > 0)
+            query = query.Where(e => e.AnchorTerritory == dto.Territory);
         if (!string.IsNullOrWhiteSpace(dto.SearchText))
         {
             var search = Truncate(dto.SearchText.Trim(), DecorCatalogMaxSearchLength).ToLowerInvariant();
@@ -63,6 +65,7 @@ public partial class MareHub
             IsFavorite = e.Favorites.Any(f => f.UserUID == uid),
             PreviewHash = e.PreviewHash,
             NpcCount = e.NpcCount,
+            Territory = e.AnchorTerritory,
         });
 
         projected = dto.Sort switch
@@ -333,6 +336,7 @@ public partial class MareHub
                 IsFavorite = e.Favorites.Any(f => f.UserUID == uid),
                 PreviewHash = e.PreviewHash,
                 NpcCount = e.NpcCount,
+                Territory = e.AnchorTerritory,
             })
             .FirstOrDefaultAsync().ConfigureAwait(false);
     }
