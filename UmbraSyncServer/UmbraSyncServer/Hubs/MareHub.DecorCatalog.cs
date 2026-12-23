@@ -66,6 +66,9 @@ public partial class MareHub
             PreviewHash = e.PreviewHash,
             NpcCount = e.NpcCount,
             Territory = e.AnchorTerritory,
+            AnchorX = e.AnchorX,
+            AnchorY = e.AnchorY,
+            AnchorZ = e.AnchorZ,
         });
 
         projected = dto.Sort switch
@@ -337,6 +340,9 @@ public partial class MareHub
                 PreviewHash = e.PreviewHash,
                 NpcCount = e.NpcCount,
                 Territory = e.AnchorTerritory,
+                AnchorX = e.AnchorX,
+                AnchorY = e.AnchorY,
+                AnchorZ = e.AnchorZ,
             })
             .FirstOrDefaultAsync().ConfigureAwait(false);
     }
