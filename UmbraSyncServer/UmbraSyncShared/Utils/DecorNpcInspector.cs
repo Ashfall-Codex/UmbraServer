@@ -18,8 +18,8 @@ public static class DecorNpcInspector
 {
     public const byte ContentVersion = 1;
     public const int BlockFormatVersion = 1;
-    public const int MaxNpcs = 16;
-    public const int MaxBlockBytes = 4 * 1024 * 1024;
+    public const int MaxNpcs = 32;
+    public const int MaxBlockBytes = 8 * 1024 * 1024;
 
     private const int BlockKey = 7;
 
