@@ -51,7 +51,7 @@ public static class TexTranscoder
         return TexPeekResult.NotConvertible;
     }
 
-    public static TexTranscodeResult TryTranscodeToBc7(byte[] tex, out byte[] result, int maxThreads = 0)
+    public static TexTranscodeResult TryTranscodeToBc7(byte[] tex, out byte[] result, int maxThreads = 0, bool useNativeEncoder = false)
     {
         result = [];
         if (tex.Length < HeaderSize) return TexTranscodeResult.Failed;
@@ -71,37 +71,17 @@ public static class TexTranscoder
         if (tex.Length < HeaderSize + declaredPixelBytes) return TexTranscodeResult.Failed; // header ment sur les dimensions
         int pixelBytes = (int)declaredPixelBytes;
 
-        // FFXIV A8R8G8B8 est stocké en ordre B,G,R,A.
-        
-        var pixels = new ColorRgba32[width * height];
         var src = tex.AsSpan(HeaderSize, pixelBytes);
         bool ignoreAlpha = format == FormatX8R8G8B8;
-        for (int i = 0; i < pixels.Length; i++)
-        {
-            int o = i * 4;
-            byte b = src[o];
-            byte g = src[o + 1];
-            byte r = src[o + 2];
-            byte a = ignoreAlpha ? (byte)255 : src[o + 3];
-            pixels[i] = new ColorRgba32(r, g, b, a);
-        }
 
-        byte[][] mips;
+        ReadOnlyMemory<byte>[] mips;
         try
         {
-            var encoder = new BcEncoder();
-            encoder.OutputOptions.GenerateMipMaps = true;
-            encoder.OutputOptions.Quality = CompressionQuality.Balanced;
-            encoder.OutputOptions.Format = CompressionFormat.Bc7;
-            
-            // BCnEncoder parallélise en interne (défaut = tous les cœurs). On plafonne pour
-            // laisser du CPU au service de fichiers en prod.
-            
-            if (maxThreads > 0) encoder.Options.TaskCount = maxThreads;
-            var input = new ReadOnlyMemory2D<ColorRgba32>(pixels, height, width);
-            mips = encoder.EncodeToRawBytes(input);
+            mips = useNativeEncoder
+                ? Bc7NativeEncoder.EncodeMips(src, width, height, ignoreAlpha, maxThreads)
+                : EncodeMipsManaged(src, width, height, ignoreAlpha, maxThreads);
         }
-        catch
+        catch (Exception ex) when (ex is not Bc7NativeEncoderException)
         {
             return TexTranscodeResult.Failed;
         }
@@ -112,7 +92,33 @@ public static class TexTranscoder
         return TexTranscodeResult.Converted;
     }
 
-    private static byte[] BuildTex(byte[] source, ushort width, ushort height, byte[][] mips)
+    private static ReadOnlyMemory<byte>[] EncodeMipsManaged(ReadOnlySpan<byte> src, int width, int height, bool ignoreAlpha, int maxThreads)
+    {
+        // FFXIV A8R8G8B8 est stocké en ordre B,G,R,A.
+        var pixels = new ColorRgba32[width * height];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            int o = i * 4;
+            byte b = src[o];
+            byte g = src[o + 1];
+            byte r = src[o + 2];
+            byte a = ignoreAlpha ? (byte)255 : src[o + 3];
+            pixels[i] = new ColorRgba32(r, g, b, a);
+        }
+
+        var encoder = new BcEncoder();
+        encoder.OutputOptions.GenerateMipMaps = true;
+        encoder.OutputOptions.Quality = CompressionQuality.Balanced;
+        encoder.OutputOptions.Format = CompressionFormat.Bc7;
+
+        // BCnEncoder parallélise en interne (défaut = tous les cœurs). On plafonne pour
+        // laisser du CPU au service de fichiers en prod.
+        if (maxThreads > 0) encoder.Options.TaskCount = maxThreads;
+        var input = new ReadOnlyMemory2D<ColorRgba32>(pixels, height, width);
+        return Array.ConvertAll(encoder.EncodeToRawBytes(input), mip => new ReadOnlyMemory<byte>(mip));
+    }
+
+    private static byte[] BuildTex(byte[] source, ushort width, ushort height, ReadOnlyMemory<byte>[] mips)
     {
         int total = HeaderSize;
         foreach (var m in mips) total += m.Length;
@@ -149,7 +155,7 @@ public static class TexTranscoder
         int pos = HeaderSize;
         foreach (var m in mips)
         {
-            m.CopyTo(outTex, pos);
+            m.CopyTo(outTex.AsMemory(pos));
             pos += m.Length;
         }
 

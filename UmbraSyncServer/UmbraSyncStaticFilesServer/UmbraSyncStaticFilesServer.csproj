@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>UmbraSyncStaticFilesServer</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,6 +17,11 @@
     <None Include="appsettings.json">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
+  </ItemGroup>
+
+  <!-- Encodeur BC7 natif du RID publié (sources : ../UmbraBc7Native). Sans binaire pour ce RID, repli sur BCnEncoder.Net. -->
+  <ItemGroup>
+    <None Include="native/$(RuntimeIdentifier)/*" Condition="'$(RuntimeIdentifier)' != ''" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
