@@ -1,0 +1,19 @@
+[package]
+name = "umbra-bc7"
+version = "1.0.0"
+edition = "2021"
+publish = false
+description = "Encodeur BC7 natif du serveur de fichiers UmbraSync"
+
+[lib]
+name = "umbra_bc7"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+intel_tex_2 = "=0.5.0"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+overflow-checks = true

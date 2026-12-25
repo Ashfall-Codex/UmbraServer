@@ -86,7 +86,10 @@ UmbraSyncAuthService/               # Authentification
 UmbraSyncStaticFilesServer/         # CDN / Distribution de fichiers
 ├── Controllers/                    # 6 contrôleurs (cache, distribution, upload)
 ├── Services/                       # 10 services (queue, prefetch, Scaleway)
-└── Utils/                          # Streams, hashing, file paths
+├── Utils/                          # Streams, hashing, file paths
+└── native/                         # Encodeur BC7 natif compilé (linux-x64, linux-arm64)
+
+UmbraBc7Native/                     # Encodeur BC7 en Rust (sources et script de build)
 
 UmbraSyncServices/                  # Services background
 └── Discord/                        # Bot Discord (commandes, notifications)

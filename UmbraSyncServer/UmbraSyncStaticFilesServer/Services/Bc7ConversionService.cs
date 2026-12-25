@@ -23,6 +23,9 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
 
     public bool IsEnabled => _config.GetValueOrDefault(nameof(StaticFilesServerConfiguration.Bc7ConversionEnabled), false);
 
+    // Relu à chaque texture : repasser à false dans appsettings.json suffit pour revenir à BCnEncoder.Net.
+    private bool UseNativeEncoder => _config.GetValueOrDefault(nameof(StaticFilesServerConfiguration.Bc7ConversionUseNativeEncoder), true);
+
     // Répertoire d'écriture des blobs convertis : identique à ScalewayStorageService.CacheDirectory
     // pour que le worker S3 les récupère sans plomberie supplémentaire.
     private string WriteDirectory => _config.GetValueOrDefault(nameof(StaticFilesServerConfiguration.UseColdStorage), false)
@@ -50,6 +53,13 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
             _logger.LogInformation("BC7 conversion service is disabled");
             return Task.CompletedTask;
         }
+
+        if (!UseNativeEncoder)
+            _logger.LogInformation("BC7: native encoder disabled by configuration, using BCnEncoder.Net");
+        else if (Bc7NativeEncoder.TryLoad(out var loadError))
+            _logger.LogInformation("BC7: using the native encoder");
+        else
+            _logger.LogWarning("BC7: native encoder unavailable, using BCnEncoder.Net: {Error}", loadError);
 
         _workerTask = WorkerLoopAsync(_cts.Token);
         _logger.LogInformation("BC7 conversion service started (DB-driven worker)");
@@ -214,7 +224,7 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
             await encodeGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                result = TexTranscoder.TryTranscodeToBc7(rawTex, out bc7Tex, maxThreads);
+                result = Transcode(sourceHash, rawTex, out bc7Tex, maxThreads);
             }
             finally
             {
@@ -320,6 +330,23 @@ public sealed class Bc7ConversionService : IHostedService, IDisposable
             try { await SetStateAsync(db, sourceHash, Bc7ConversionState.Failed, null, ct).ConfigureAwait(false); } catch { }
             return Bc7ConversionState.Failed;
         }
+    }
+
+    private TexTranscodeResult Transcode(string sourceHash, byte[] rawTex, out byte[] bc7Tex, int maxThreads)
+    {
+        if (UseNativeEncoder && Bc7NativeEncoder.TryLoad(out _))
+        {
+            try
+            {
+                return TexTranscoder.TryTranscodeToBc7(rawTex, out bc7Tex, maxThreads, useNativeEncoder: true);
+            }
+            catch (Bc7NativeEncoderException ex)
+            {
+                _logger.LogWarning(ex, "BC7: native encoder failed for {Hash}, retrying with BCnEncoder.Net", sourceHash);
+            }
+        }
+
+        return TexTranscoder.TryTranscodeToBc7(rawTex, out bc7Tex, maxThreads);
     }
 
     private static async Task SetStateAsync(MareDbContext db, string sourceHash, Bc7ConversionState state, string? altHash, CancellationToken ct)

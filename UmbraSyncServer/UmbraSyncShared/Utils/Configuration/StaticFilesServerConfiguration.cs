@@ -45,6 +45,7 @@ public class StaticFilesServerConfiguration : MareConfigurationBase
     public int Bc7ConversionIoConcurrency { get; set; } = 16;
     public int Bc7ConversionEncodeConcurrency { get; set; } = 2;
     public int Bc7ConversionMaxSourceSizeMiB { get; set; } = 384;
+    public bool Bc7ConversionUseNativeEncoder { get; set; } = true;
 
     public int MaxDecompressedFileSizeMiB { get; set; } = 1850;
 
@@ -89,6 +90,7 @@ public class StaticFilesServerConfiguration : MareConfigurationBase
         sb.AppendLine($"{nameof(Bc7ConversionIoConcurrency)} => {Bc7ConversionIoConcurrency}");
         sb.AppendLine($"{nameof(Bc7ConversionEncodeConcurrency)} => {Bc7ConversionEncodeConcurrency}");
         sb.AppendLine($"{nameof(Bc7ConversionMaxSourceSizeMiB)} => {Bc7ConversionMaxSourceSizeMiB}");
+        sb.AppendLine($"{nameof(Bc7ConversionUseNativeEncoder)} => {Bc7ConversionUseNativeEncoder}");
         sb.AppendLine($"{nameof(MaxDecompressedFileSizeMiB)} => {MaxDecompressedFileSizeMiB}");
         sb.AppendLine($"{nameof(ScalewayEnabled)} => {ScalewayEnabled}");
         sb.AppendLine($"{nameof(ScalewayBucketName)} => {ScalewayBucketName}");
