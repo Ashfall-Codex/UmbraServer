@@ -22,10 +22,25 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto.ShareId));
 
-        if (dto.CipherData == null || dto.CipherData.Length == 0 || dto.CipherData.Length > StageShareMaxCipherBytes
+        var result = await StoreStageShareAsync(dto, legacy: true).ConfigureAwait(false);
+        if (result.Status == StageSharePublishStatus.Conflict)
+            throw new HubException("This stage was modified by an editor, update the plugin to publish it again");
+    }
+
+    [Authorize(Policy = "Identified")]
+    public async Task<StageSharePublishResultDto> StageSharePublish(StageShareUploadRequestDto dto)
+    {
+        _logger.LogCallInfo(MareHubLogger.Args(dto.ShareId));
+
+        return await StoreStageShareAsync(dto, legacy: false).ConfigureAwait(false);
+    }
+
+    private async Task<StageSharePublishResultDto> StoreStageShareAsync(StageShareUploadRequestDto dto, bool legacy)
+    {
+        if (dto.ShareId == Guid.Empty || dto.CipherData == null || dto.CipherData.Length == 0 || dto.CipherData.Length > StageShareMaxCipherBytes
             || dto.Nonce == null || dto.Salt == null || dto.Tag == null)
         {
-            return;
+            return new StageSharePublishResultDto { Status = StageSharePublishStatus.Invalid };
         }
 
         var normalizedUsers = (dto.AllowedIndividuals ?? [])
@@ -45,9 +60,22 @@ public partial class MareHub
             .SingleOrDefaultAsync(s => s.Id == dto.ShareId)
             .ConfigureAwait(false);
 
-        if (share != null && !string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal))
+        if (share == null && dto.IsDelegated) return new StageSharePublishResultDto { Status = StageSharePublishStatus.NotFound };
+
+        bool isOwner = share == null || (!dto.IsDelegated && string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal));
+        if (!isOwner && (legacy || !await IsPlaceEditorAsync(share!.PlaceId, e => e.Place.EditorsCanEditDecors).ConfigureAwait(false)))
+            return new StageSharePublishResultDto { Status = StageSharePublishStatus.Forbidden };
+
+        if (share != null && (legacy ? share.LastEditorUid != null : !dto.Overwrite && dto.BaseContentRevision != share.ContentRevision))
         {
-            return;
+            _logger.LogCallWarning(MareHubLogger.Args(dto.ShareId, "content revision conflict"));
+            return new StageSharePublishResultDto { Status = StageSharePublishStatus.Conflict, ContentRevision = share.ContentRevision };
+        }
+
+        if (!isOwner)
+        {
+            ApplyStageShareContent(share!, dto, UserUID);
+            return await SaveStageShareAsync(share!).ConfigureAwait(false);
         }
 
         var place = await GetPlaceForUploadAsync(dto.PlaceId, share?.PlaceId).ConfigureAwait(false);
@@ -57,32 +85,26 @@ public partial class MareHub
             throw new HubException("Place not found");
         }
 
-        var now = DateTime.UtcNow;
         if (share == null)
         {
             share = new StageShare
             {
                 Id = dto.ShareId,
                 OwnerUID = UserUID,
-                CreatedUtc = now,
+                CreatedUtc = DateTime.UtcNow,
             };
             DbContext.StageShares.Add(share);
         }
 
         share.StageName = Truncate(dto.StageName ?? string.Empty, StageShareMaxNameLength);
         share.Description = Truncate(dto.Description ?? string.Empty, StageShareMaxDescriptionLength);
-        share.StageFormatVersion = dto.StageFormatVersion;
         share.WorldId = dto.Location.WorldId;
         share.TerritoryId = dto.Location.TerritoryId;
         share.WardId = dto.Location.WardId;
         share.DivisionId = dto.Location.DivisionId;
         share.HouseId = dto.Location.HouseId;
         share.RoomId = dto.Location.RoomId;
-        share.CipherData = dto.CipherData;
-        share.Nonce = dto.Nonce;
-        share.Salt = dto.Salt;
-        share.Tag = dto.Tag;
-        share.UpdatedUtc = now;
+        ApplyStageShareContent(share, dto, null);
 
         share.PlaceId = place?.Id;
         if (PlaceImposesAccess(place))
@@ -111,7 +133,31 @@ public partial class MareHub
             });
         }
 
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
+        return await SaveStageShareAsync(share).ConfigureAwait(false);
+    }
+
+    private static void ApplyStageShareContent(StageShare share, StageShareUploadRequestDto dto, string? editorUid)
+    {
+        share.StageFormatVersion = dto.StageFormatVersion;
+        share.CipherData = dto.CipherData;
+        share.Nonce = dto.Nonce;
+        share.Salt = dto.Salt;
+        share.Tag = dto.Tag;
+        share.UpdatedUtc = DateTime.UtcNow;
+        share.ContentRevision++;
+        share.LastEditorUid = editorUid;
+    }
+
+    private async Task<StageSharePublishResultDto> SaveStageShareAsync(StageShare share)
+    {
+        if (await TrySaveSharingAsync(share.Id).ConfigureAwait(false))
+            return new StageSharePublishResultDto { Status = StageSharePublishStatus.Success, ContentRevision = share.ContentRevision };
+
+        return new StageSharePublishResultDto
+        {
+            Status = StageSharePublishStatus.Conflict,
+            ContentRevision = await DbContext.StageShares.Where(s => s.Id == share.Id).Select(s => s.ContentRevision).SingleOrDefaultAsync().ConfigureAwait(false),
+        };
     }
 
     [Authorize(Policy = "Identified")]
@@ -130,10 +176,10 @@ public partial class MareHub
         if (share == null) return null;
 
         bool isOwner = string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal);
-        if (!isOwner && !PlaceShowsDecor(share.Place)) return null;
         if (!isOwner)
         {
             var reader = await LoadPlaceReaderAsync([share.Place]).ConfigureAwait(false);
+            if (!StageShareIsEditor(share, reader) && !PlaceShowsDecor(share.Place)) return null;
             if (!StageShareVisibleTo(share, reader)) return null;
         }
 
@@ -144,6 +190,7 @@ public partial class MareHub
             Nonce = share.Nonce,
             Salt = share.Salt,
             Tag = share.Tag,
+            ContentRevision = share.ContentRevision,
         };
     }
 
@@ -160,7 +207,42 @@ public partial class MareHub
             .OrderByDescending(s => s.CreatedUtc)
             .ToListAsync().ConfigureAwait(false);
 
-        return shares.Select(s => MapStageShareEntryDto(s, true)).ToList();
+        return shares.Select(s => MapStageShareEntryDto(s, true, true)).ToList();
+    }
+
+    [Authorize(Policy = "Identified")]
+    public async Task<List<StageShareEntryDto>> StageShareGetDelegatedToMe()
+    {
+        _logger.LogCallInfo();
+
+        var shares = await DbContext.StageShares.AsNoTracking()
+            .Where(s => s.OwnerUID != UserUID
+                && s.Place.EditorsCanEditDecors
+                && s.Place.AllowedEditors.Any(e => e.EditorUid == UserUID))
+            .OrderByDescending(s => s.UpdatedUtc)
+            .Select(s => new StageShare
+            {
+                Id = s.Id,
+                OwnerUID = s.OwnerUID,
+                Owner = s.Owner,
+                StageName = s.StageName,
+                Description = s.Description,
+                StageFormatVersion = s.StageFormatVersion,
+                WorldId = s.WorldId,
+                TerritoryId = s.TerritoryId,
+                WardId = s.WardId,
+                DivisionId = s.DivisionId,
+                HouseId = s.HouseId,
+                RoomId = s.RoomId,
+                PlaceId = s.PlaceId,
+                Place = s.Place,
+                CreatedUtc = s.CreatedUtc,
+                UpdatedUtc = s.UpdatedUtc,
+                ContentRevision = s.ContentRevision,
+            })
+            .ToListAsync().ConfigureAwait(false);
+
+        return shares.Select(s => MapStageShareEntryDto(s, false, true)).ToList();
     }
 
     [Authorize(Policy = "Identified")]
@@ -195,7 +277,11 @@ public partial class MareHub
             return StageShareVisibleTo(s, reader);
         }).ToList();
 
-        return accessible.Select(s => MapStageShareEntryDto(s, string.Equals(s.OwnerUID, UserUID, StringComparison.Ordinal))).ToList();
+        return accessible.Select(s =>
+        {
+            bool isOwner = string.Equals(s.OwnerUID, UserUID, StringComparison.Ordinal);
+            return MapStageShareEntryDto(s, isOwner, isOwner || StageShareIsEditor(s, reader));
+        }).ToList();
     }
 
     [Authorize(Policy = "Identified")]
@@ -212,8 +298,12 @@ public partial class MareHub
 
         if (share == null) return null;
 
-        share.Description = Truncate(dto.Description ?? string.Empty, StageShareMaxDescriptionLength);
-        share.UpdatedUtc = DateTime.UtcNow;
+        var description = Truncate(dto.Description ?? string.Empty, StageShareMaxDescriptionLength);
+        if (!string.Equals(share.Description, description, StringComparison.Ordinal))
+        {
+            share.Description = description;
+            share.UpdatedUtc = DateTime.UtcNow;
+        }
 
         var normalizedUsers = (dto.AllowedIndividuals ?? [])
             .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -253,8 +343,8 @@ public partial class MareHub
             });
         }
 
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-        return MapStageShareEntryDto(share, true);
+        if (!await TrySaveSharingAsync(share.Id).ConfigureAwait(false)) return null;
+        return MapStageShareEntryDto(share, true, true);
     }
 
     [Authorize(Policy = "Identified")]
@@ -262,15 +352,13 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(shareId));
 
-        var share = await DbContext.StageShares.SingleOrDefaultAsync(s => s.Id == shareId && s.OwnerUID == UserUID).ConfigureAwait(false);
-        if (share == null) return false;
-
-        DbContext.StageShares.Remove(share);
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-        return true;
+        int deleted = await DbContext.StageShares
+            .Where(s => s.Id == shareId && s.OwnerUID == UserUID)
+            .ExecuteDeleteAsync().ConfigureAwait(false);
+        return deleted > 0;
     }
 
-    private static StageShareEntryDto MapStageShareEntryDto(StageShare share, bool isOwner)
+    private static StageShareEntryDto MapStageShareEntryDto(StageShare share, bool isOwner, bool canEdit)
     {
         return new StageShareEntryDto
         {
@@ -288,6 +376,9 @@ public partial class MareHub
             StageFormatVersion = share.StageFormatVersion,
             PlaceId = isOwner || share.Place != null ? share.PlaceId : null,
             PlaceName = share.Place?.Name ?? string.Empty,
+            CanEdit = canEdit,
+            ContentRevision = share.ContentRevision,
+            LastEditorUid = isOwner ? share.LastEditorUid ?? string.Empty : string.Empty,
         };
     }
 
@@ -295,9 +386,12 @@ public partial class MareHub
         => value.Length <= maxLength ? value : value[..maxLength];
 
     private bool StageShareVisibleTo(StageShare share, PlaceReader reader)
-        => (PlaceImposesAccess(share.Place)
+        => StageShareIsEditor(share, reader) || (PlaceImposesAccess(share.Place)
             ? PlaceGrantsAccess(share.Place!, reader)
             : !StageShareHasAccessRestrictions(share) || StageShareAccessibleToUser(share, reader.Groups));
+
+    private static bool StageShareIsEditor(StageShare share, PlaceReader reader)
+        => share.PlaceId is { } placeId && reader.DecorPlacesIEdit.Contains(placeId);
 
     private static bool StageShareHasAccessRestrictions(StageShare share)
     {

@@ -1315,6 +1315,7 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnName("cipher_data");
 
                     b.Property<int>("ContentRevision")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer")
                         .HasColumnName("content_revision");
 
@@ -1333,6 +1334,11 @@ namespace MareSynchronosServer.Migrations
                     b.Property<long>("HouseId")
                         .HasColumnType("bigint")
                         .HasColumnName("house_id");
+
+                    b.Property<string>("LastEditorUid")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("last_editor_uid");
 
                     b.Property<long>("MapId")
                         .HasColumnType("bigint")
@@ -1787,6 +1793,14 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("division_id");
 
+                    b.Property<bool>("EditorsCanEditDecors")
+                        .HasColumnType("boolean")
+                        .HasColumnName("editors_can_edit_decors");
+
+                    b.Property<bool>("EditorsCanEditNpcs")
+                        .HasColumnType("boolean")
+                        .HasColumnName("editors_can_edit_npcs");
+
                     b.Property<bool>("FurnitureEnabled")
                         .HasColumnType("boolean")
                         .HasColumnName("furniture_enabled");
@@ -1876,6 +1890,26 @@ namespace MareSynchronosServer.Migrations
                         .HasDatabaseName("ix_share_places_owner_uid");
 
                     b.ToTable("share_places", (string)null);
+                });
+
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlaceAllowedEditor", b =>
+                {
+                    b.Property<Guid>("PlaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("place_id");
+
+                    b.Property<string>("EditorUid")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("editor_uid");
+
+                    b.HasKey("PlaceId", "EditorUid")
+                        .HasName("pk_share_place_allowed_editors");
+
+                    b.HasIndex("EditorUid")
+                        .HasDatabaseName("ix_share_place_allowed_editors_editor_uid");
+
+                    b.ToTable("share_place_allowed_editors", (string)null);
                 });
 
             modelBuilder.Entity("MareSynchronosShared.Models.SharePlaceAllowedGroup", b =>
@@ -2001,6 +2035,11 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("bytea")
                         .HasColumnName("cipher_data");
 
+                    b.Property<int>("ContentRevision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("content_revision");
+
                     b.Property<DateTime>("CreatedUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_utc");
@@ -2016,6 +2055,11 @@ namespace MareSynchronosServer.Migrations
                     b.Property<int>("HouseId")
                         .HasColumnType("integer")
                         .HasColumnName("house_id");
+
+                    b.Property<string>("LastEditorUid")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("last_editor_uid");
 
                     b.Property<byte[]>("Nonce")
                         .HasColumnType("bytea")
@@ -2974,6 +3018,18 @@ namespace MareSynchronosServer.Migrations
                     b.Navigation("Owner");
                 });
 
+            modelBuilder.Entity("MareSynchronosShared.Models.SharePlaceAllowedEditor", b =>
+                {
+                    b.HasOne("MareSynchronosShared.Models.SharePlace", "Place")
+                        .WithMany("AllowedEditors")
+                        .HasForeignKey("PlaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_share_place_allowed_editors_share_places_place_id");
+
+                    b.Navigation("Place");
+                });
+
             modelBuilder.Entity("MareSynchronosShared.Models.SharePlaceAllowedGroup", b =>
                 {
                     b.HasOne("MareSynchronosShared.Models.SharePlace", "Place")
@@ -3220,6 +3276,8 @@ namespace MareSynchronosServer.Migrations
 
             modelBuilder.Entity("MareSynchronosShared.Models.SharePlace", b =>
                 {
+                    b.Navigation("AllowedEditors");
+
                     b.Navigation("AllowedIndividuals");
 
                     b.Navigation("AllowedSyncshells");

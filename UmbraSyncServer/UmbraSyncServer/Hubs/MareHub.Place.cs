@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 using UmbraSync.API.Dto.CharaData;
 using UmbraSync.API.Dto.Place;
@@ -19,6 +20,7 @@ public partial class MareHub
     private const int PlaceMaxAccessEntries = 5000;
     private const int PlaceMaxUidLength = 10;
     private const int PlaceMaxGidLength = 20;
+    private const int PlaceMaxEditors = 50;
 
     [Authorize(Policy = "Identified")]
     public async Task<List<PlaceEntryDto>> PlaceGetOwn()
@@ -28,6 +30,7 @@ public partial class MareHub
         var places = await DbContext.SharePlaces.AsNoTracking().AsSplitQuery()
             .Include(p => p.AllowedIndividuals)
             .Include(p => p.AllowedSyncshells)
+            .Include(p => p.AllowedEditors)
             .Where(p => p.OwnerUID == UserUID)
             .OrderBy(p => p.CreatedUtc)
             .ToListAsync().ConfigureAwait(false);
@@ -47,9 +50,17 @@ public partial class MareHub
         var groups = NormalizePlaceAccess(dto.AllowedSyncshells, NormalizeGroup, PlaceMaxGidLength);
         if (users == null || groups == null) return null;
 
+        var requestedEditors = NormalizePlaceEditors(dto.AllowedEditors);
+        if (requestedEditors is { Length: > PlaceMaxEditors })
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(dto.Id, "place editor limit reached"));
+            return null;
+        }
+
         var place = await DbContext.SharePlaces.AsSplitQuery()
             .Include(p => p.AllowedIndividuals)
             .Include(p => p.AllowedSyncshells)
+            .Include(p => p.AllowedEditors)
             .SingleOrDefaultAsync(p => p.Id == dto.Id)
             .ConfigureAwait(false);
         if (place != null && !string.Equals(place.OwnerUID, UserUID, StringComparison.Ordinal)) return null;
@@ -76,8 +87,15 @@ public partial class MareHub
         place.NpcEnabled = dto.NpcEnabled;
         place.DecorEnabled = dto.DecorEnabled;
         place.Audience = (int)dto.Audience;
+        place.EditorsCanEditNpcs = dto.EditorsCanEditNpcs ?? place.EditorsCanEditNpcs;
+        place.EditorsCanEditDecors = dto.EditorsCanEditDecors ?? place.EditorsCanEditDecors;
         place.UpdatedUtc = now;
         ApplyPlaceLocation(place, dto);
+        if (requestedEditors != null)
+        {
+            var editors = await FindExistingUidsAsync(requestedEditors).ConfigureAwait(false);
+            SyncAccess(place.AllowedEditors, e => e.EditorUid, editors, uid => new SharePlaceAllowedEditor { PlaceId = place.Id, EditorUid = uid });
+        }
 
         bool listed = dto.Audience is PlaceAudience.PairsAndSyncshells or PlaceAudience.Chosen;
         if (!listed) (users, groups) = ([], []);
@@ -91,7 +109,7 @@ public partial class MareHub
         if (place.IsActive && dto.Kind == PlaceKind.Indoor)
             await DeactivateSiblingPlacesAsync(place).ConfigureAwait(false);
 
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
+        if (!await TrySaveSharingAsync(place.Id).ConfigureAwait(false)) return null;
         return MapPlaceEntryDto(place);
     }
 
@@ -138,6 +156,60 @@ public partial class MareHub
             .Where(p => p.Id == placeId && p.OwnerUID == UserUID)
             .ExecuteDeleteAsync().ConfigureAwait(false);
         return deleted > 0;
+    }
+
+    [Authorize(Policy = "Identified")]
+    public async Task<bool> PlaceLeaveEditing(Guid placeId)
+    {
+        _logger.LogCallInfo(MareHubLogger.Args(placeId));
+
+        await using var transaction = await DbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        int left = await DbContext.SharePlaceAllowedEditors
+            .Where(e => e.PlaceId == placeId && e.EditorUid == UserUID)
+            .ExecuteDeleteAsync().ConfigureAwait(false);
+        left += await DbContext.HousingScenarioAllowedEditors
+            .Where(e => e.Share.PlaceId == placeId && e.EditorUid.ToUpper() == UserUID.ToUpper())
+            .ExecuteDeleteAsync().ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return left > 0;
+    }
+
+    private string[]? NormalizePlaceEditors(List<string>? editors)
+        => editors?
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .Where(uid => !string.Equals(uid, UserUID, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    private async Task<List<string>> FindExistingUidsAsync(string[] uids)
+    {
+        if (uids.Length == 0) return [];
+
+        var candidates = uids.Concat(uids.Select(NormalizeUid)).Distinct(StringComparer.Ordinal).ToList();
+        return await DbContext.Users.AsNoTracking()
+            .Where(u => candidates.Contains(u.UID))
+            .Select(u => u.UID)
+            .ToListAsync().ConfigureAwait(false);
+    }
+
+    private async Task<bool> IsPlaceEditorAsync(Guid? placeId, Expression<Func<SharePlaceAllowedEditor, bool>> hasRight)
+        => placeId is { } id && await DbContext.SharePlaceAllowedEditors.AsNoTracking()
+            .Where(e => e.PlaceId == id && e.EditorUid == UserUID)
+            .AnyAsync(hasRight).ConfigureAwait(false);
+
+    private async Task<bool> TrySaveSharingAsync(Guid id)
+    {
+        try
+        {
+            await DbContext.SaveChangesAsync().ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(id, "concurrent update"));
+            return false;
+        }
     }
 
     private static string[]? NormalizePlaceAccess(List<string>? values, Func<string, string> normalize, int maxLength)
@@ -268,7 +340,8 @@ public partial class MareHub
     private static bool PlaceIsMissing(Guid? requestedPlaceId, SharePlace? place)
         => requestedPlaceId is { } requested && requested != Guid.Empty && place?.Id != requested;
 
-    private sealed record PlaceReader(HashSet<string> Groups, HashSet<string> OwnersPairedWithMe, HashSet<string> OwnersInMySyncshells);
+    private sealed record PlaceReader(HashSet<string> Groups, HashSet<string> OwnersPairedWithMe, HashSet<string> OwnersInMySyncshells,
+        HashSet<Guid> NpcPlacesIEdit, HashSet<Guid> DecorPlacesIEdit);
 
     private async Task<PlaceReader> LoadPlaceReaderAsync(IEnumerable<SharePlace?> places)
     {
@@ -277,9 +350,10 @@ public partial class MareHub
             .Select(p => p.GroupGID)
             .ToListAsync().ConfigureAwait(false);
 
-        var owners = places
-            .Where(p => p?.Audience == (int)PlaceAudience.PairsAndSyncshells)
-            .Select(p => p!.OwnerUID)
+        var known = places.OfType<SharePlace>().DistinctBy(p => p.Id).ToList();
+        var owners = known
+            .Where(p => p.Audience == (int)PlaceAudience.PairsAndSyncshells)
+            .Select(p => p.OwnerUID)
             .Distinct(StringComparer.Ordinal)
             .ToList();
         List<string> paired = [];
@@ -297,7 +371,21 @@ public partial class MareHub
                 .ToListAsync().ConfigureAwait(false);
         }
 
-        return new PlaceReader(groups.ToHashSet(StringComparer.OrdinalIgnoreCase), paired.ToHashSet(StringComparer.Ordinal), sameSyncshell.ToHashSet(StringComparer.Ordinal));
+        HashSet<Guid> npcPlaces = [];
+        HashSet<Guid> decorPlaces = [];
+        if (known.Count > 0)
+        {
+            var placeIds = known.Select(p => p.Id).ToList();
+            var edited = await DbContext.SharePlaceAllowedEditors.AsNoTracking()
+                .Where(e => e.EditorUid == UserUID && placeIds.Contains(e.PlaceId))
+                .Select(e => new { e.PlaceId, e.Place.EditorsCanEditNpcs, e.Place.EditorsCanEditDecors })
+                .ToListAsync().ConfigureAwait(false);
+            npcPlaces = edited.Where(e => e.EditorsCanEditNpcs).Select(e => e.PlaceId).ToHashSet();
+            decorPlaces = edited.Where(e => e.EditorsCanEditDecors).Select(e => e.PlaceId).ToHashSet();
+        }
+
+        return new PlaceReader(groups.ToHashSet(StringComparer.OrdinalIgnoreCase), paired.ToHashSet(StringComparer.Ordinal), sameSyncshell.ToHashSet(StringComparer.Ordinal),
+            npcPlaces, decorPlaces);
     }
 
     private bool PlaceGrantsAccess(SharePlace place, PlaceReader reader) => (PlaceAudience)place.Audience switch
@@ -337,5 +425,8 @@ public partial class MareHub
             AllowedSyncshells = place.AllowedSyncshells.Select(a => a.AllowedGroupGid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
             CreatedUtc = place.CreatedUtc,
             UpdatedUtc = place.UpdatedUtc,
+            AllowedEditors = place.AllowedEditors.Select(e => e.EditorUid).OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
+            EditorsCanEditNpcs = place.EditorsCanEditNpcs,
+            EditorsCanEditDecors = place.EditorsCanEditDecors,
         };
 }

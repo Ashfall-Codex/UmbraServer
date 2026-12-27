@@ -13,6 +13,8 @@ namespace MareSynchronosServer.Hubs;
 
 public partial class MareHub
 {
+    private const int HousingScenarioUnknownRevision = -1;
+
     [Authorize(Policy = "Identified")]
     public async Task<HousingScenarioUploadResultDto> HousingScenarioUpload(HousingScenarioUploadRequestDto dto)
     {
@@ -36,9 +38,15 @@ public partial class MareHub
             .SingleOrDefaultAsync(s => s.Id == dto.ShareId)
             .ConfigureAwait(false);
 
+        if (share == null && dto.IsDelegated)
+        {
+            return new HousingScenarioUploadResultDto { Status = HousingScenarioUploadStatus.NotFound };
+        }
+
         // Partage inexistant : c'est une première publication, l'appelant en devient propriétaire.
-        bool isOwner = share == null || string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal);
-        bool isEditor = share != null && HousingScenarioIsEditor(share);
+        bool isOwner = share == null || !dto.IsDelegated && string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal);
+        bool isEditor = !isOwner && (HousingScenarioIsEditor(share!)
+            || await IsPlaceEditorAsync(share!.PlaceId, e => e.Place.EditorsCanEditNpcs).ConfigureAwait(false));
         if (!isOwner && !isEditor)
         {
             return new HousingScenarioUploadResultDto { Status = HousingScenarioUploadStatus.Forbidden };
@@ -50,7 +58,7 @@ public partial class MareHub
             return new HousingScenarioUploadResultDto
             {
                 Status = HousingScenarioUploadStatus.Conflict,
-                ContentRevision = share.ContentRevision,
+                ContentRevision = HousingScenarioConflictRevision(isOwner, share.LastEditorUid, share.ContentRevision),
             };
         }
 
@@ -62,6 +70,7 @@ public partial class MareHub
         }
 
         var now = DateTime.UtcNow;
+        bool isNew = share == null;
         if (share == null)
         {
             share = new HousingScenario
@@ -80,6 +89,7 @@ public partial class MareHub
         share.Tag = dto.Tag ?? Array.Empty<byte>();
         share.UpdatedUtc = now;
         share.ContentRevision++;
+        share.LastEditorUid = isOwner ? null : UserUID;
         
         if (isOwner)
         {
@@ -118,10 +128,20 @@ public partial class MareHub
                 });
             }
 
-            ReplaceHousingScenarioEditors(share, dto.AllowedEditors);
+            if (isNew) ReplaceHousingScenarioEditors(share, dto.AllowedEditors);
         }
 
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
+        if (!await TrySaveSharingAsync(share.Id).ConfigureAwait(false))
+        {
+            var current = await DbContext.HousingScenarios.Where(s => s.Id == dto.ShareId)
+                .Select(s => new { s.ContentRevision, s.LastEditorUid })
+                .SingleOrDefaultAsync().ConfigureAwait(false);
+            return new HousingScenarioUploadResultDto
+            {
+                Status = HousingScenarioUploadStatus.Conflict,
+                ContentRevision = HousingScenarioConflictRevision(isOwner, current?.LastEditorUid, current?.ContentRevision ?? 0),
+            };
+        }
 
         return new HousingScenarioUploadResultDto
         {
@@ -147,10 +167,10 @@ public partial class MareHub
         if (share == null) return null;
 
         bool isOwner = string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal);
-        if (!isOwner && !HousingScenarioIsEditor(share) && !PlaceShowsNpcs(share.Place)) return null;
         if (!isOwner)
         {
             var reader = await LoadPlaceReaderAsync([share.Place]).ConfigureAwait(false);
+            if (!HousingScenarioIsEditor(share, reader) && !PlaceShowsNpcs(share.Place)) return null;
             if (!HousingScenarioVisibleTo(share, reader)) return null;
         }
 
@@ -178,7 +198,8 @@ public partial class MareHub
             .OrderByDescending(s => s.CreatedUtc)
             .ToListAsync().ConfigureAwait(false);
 
-        return shares.Select(s => MapHousingScenarioEntryDto(s, true, true)).ToList();
+        var edited = await LoadOwnPlacesWithNpcEditorsAsync().ConfigureAwait(false);
+        return shares.Select(s => MapHousingScenarioEntryDto(s, true, true, HasPlaceEditors(s, edited))).ToList();
     }
 
     /// <summary>
@@ -192,12 +213,11 @@ public partial class MareHub
         _logger.LogCallInfo();
 
         var shares = await DbContext.HousingScenarios.AsNoTracking().AsSplitQuery()
+            .Include(s => s.Place)
             .Include(s => s.Owner)
-            .Include(s => s.AllowedIndividuals)
-            .Include(s => s.AllowedSyncshells)
-            .Include(s => s.AllowedEditors)
             .Where(s => s.OwnerUID != UserUID
-                && s.AllowedEditors.Any(e => e.EditorUid.ToUpper() == UserUID.ToUpper()))
+                && (s.AllowedEditors.Any(e => e.EditorUid.ToUpper() == UserUID.ToUpper())
+                    || (s.Place.EditorsCanEditNpcs && s.Place.AllowedEditors.Any(e => e.EditorUid == UserUID))))
             .OrderByDescending(s => s.UpdatedUtc)
             .ToListAsync().ConfigureAwait(false);
 
@@ -235,10 +255,14 @@ public partial class MareHub
             return HousingScenarioVisibleTo(s, reader);
         }).ToList();
 
+        var edited = accessible.Exists(s => string.Equals(s.OwnerUID, UserUID, StringComparison.Ordinal))
+            ? await LoadOwnPlacesWithNpcEditorsAsync().ConfigureAwait(false)
+            : [];
+
         return accessible.Select(s =>
         {
             bool isOwner = string.Equals(s.OwnerUID, UserUID, StringComparison.Ordinal);
-            return MapHousingScenarioEntryDto(s, isOwner, isOwner || HousingScenarioIsEditor(s));
+            return MapHousingScenarioEntryDto(s, isOwner, isOwner || HousingScenarioIsEditor(s, reader), isOwner && HasPlaceEditors(s, edited));
         }).ToList();
     }
 
@@ -258,8 +282,12 @@ public partial class MareHub
 
         if (share == null) return null;
 
-        share.Description = dto.Description ?? string.Empty;
-        share.UpdatedUtc = DateTime.UtcNow;
+        var description = dto.Description ?? string.Empty;
+        if (!string.Equals(share.Description, description, StringComparison.Ordinal))
+        {
+            share.Description = description;
+            share.UpdatedUtc = DateTime.UtcNow;
+        }
 
         var normalizedUsers = dto.AllowedIndividuals
             .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -301,8 +329,9 @@ public partial class MareHub
 
         ReplaceHousingScenarioEditors(share, dto.AllowedEditors);
 
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-        return MapHousingScenarioEntryDto(share, true, true);
+        if (!await TrySaveSharingAsync(share.Id).ConfigureAwait(false)) return null;
+        var edited = await LoadOwnPlacesWithNpcEditorsAsync().ConfigureAwait(false);
+        return MapHousingScenarioEntryDto(share, true, true, HasPlaceEditors(share, edited));
     }
 
     [Authorize(Policy = "Identified")]
@@ -310,14 +339,15 @@ public partial class MareHub
     {
         _logger.LogCallInfo(MareHubLogger.Args(shareId));
 
-        var share = await DbContext.HousingScenarios.SingleOrDefaultAsync(s => s.Id == shareId && s.OwnerUID == UserUID).ConfigureAwait(false);
-        if (share == null) return false;
-
-        DbContext.HousingScenarios.Remove(share);
-        await DbContext.SaveChangesAsync().ConfigureAwait(false);
-        return true;
+        int deleted = await DbContext.HousingScenarios
+            .Where(s => s.Id == shareId && s.OwnerUID == UserUID)
+            .ExecuteDeleteAsync().ConfigureAwait(false);
+        return deleted > 0;
     }
     
+    private static int HousingScenarioConflictRevision(bool isOwner, string? lastEditorUid, int contentRevision)
+        => isOwner && lastEditorUid != null ? HousingScenarioUnknownRevision : contentRevision;
+
     private void ReplaceHousingScenarioEditors(HousingScenario share, List<string>? editors)
     {
         var normalized = (editors ?? new List<string>())
@@ -341,7 +371,19 @@ public partial class MareHub
     private bool HousingScenarioIsEditor(HousingScenario share)
         => share.AllowedEditors.Any(e => string.Equals(e.EditorUid, UserUID, StringComparison.OrdinalIgnoreCase));
 
-    private static HousingScenarioEntryDto MapHousingScenarioEntryDto(HousingScenario share, bool isOwner, bool canEdit)
+    private bool HousingScenarioIsEditor(HousingScenario share, PlaceReader reader)
+        => HousingScenarioIsEditor(share) || (share.PlaceId is { } placeId && reader.NpcPlacesIEdit.Contains(placeId));
+
+    private async Task<HashSet<Guid>> LoadOwnPlacesWithNpcEditorsAsync()
+        => (await DbContext.SharePlaces.AsNoTracking()
+            .Where(p => p.OwnerUID == UserUID && p.EditorsCanEditNpcs && p.AllowedEditors.Any())
+            .Select(p => p.Id)
+            .ToListAsync().ConfigureAwait(false)).ToHashSet();
+
+    private static bool HasPlaceEditors(HousingScenario share, HashSet<Guid> placesWithEditors)
+        => share.PlaceId is { } placeId && placesWithEditors.Contains(placeId);
+
+    private static HousingScenarioEntryDto MapHousingScenarioEntryDto(HousingScenario share, bool isOwner, bool canEdit, bool hasPlaceEditors = false)
     {
         return new HousingScenarioEntryDto
         {
@@ -369,11 +411,13 @@ public partial class MareHub
             ContentRevision = share.ContentRevision,
             PlaceId = isOwner || share.Place != null ? share.PlaceId : null,
             PlaceName = share.Place?.Name ?? string.Empty,
+            HasPlaceEditors = hasPlaceEditors,
+            LastEditorUid = isOwner ? share.LastEditorUid ?? string.Empty : string.Empty,
         };
     }
 
     private bool HousingScenarioVisibleTo(HousingScenario share, PlaceReader reader)
-        => HousingScenarioIsEditor(share) || (PlaceImposesAccess(share.Place)
+        => HousingScenarioIsEditor(share, reader) || (PlaceImposesAccess(share.Place)
             ? PlaceGrantsAccess(share.Place!, reader)
             : !HousingScenarioHasAccessRestrictions(share) || HousingScenarioAccessibleToUser(share, reader.Groups));
 

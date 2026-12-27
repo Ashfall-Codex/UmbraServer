@@ -29,6 +29,9 @@ public class StageShare
     public SharePlace Place { get; set; }
     public DateTime CreatedUtc { get; set; }
     public DateTime? UpdatedUtc { get; set; }
+    public int ContentRevision { get; set; }
+    [MaxLength(10)]
+    public string LastEditorUid { get; set; }
     public ICollection<StageShareAllowedUser> AllowedIndividuals { get; set; } = new HashSet<StageShareAllowedUser>();
     public ICollection<StageShareAllowedGroup> AllowedSyncshells { get; set; } = new HashSet<StageShareAllowedGroup>();
 }

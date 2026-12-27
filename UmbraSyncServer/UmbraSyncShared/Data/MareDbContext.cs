@@ -73,6 +73,7 @@ public class MareDbContext : DbContext
     public DbSet<SharePlace> SharePlaces { get; set; }
     public DbSet<SharePlaceAllowedUser> SharePlaceAllowedUsers { get; set; }
     public DbSet<SharePlaceAllowedGroup> SharePlaceAllowedGroups { get; set; }
+    public DbSet<SharePlaceAllowedEditor> SharePlaceAllowedEditors { get; set; }
     public DbSet<StageShareAllowedUser> StageShareAllowedUsers { get; set; }
     public DbSet<StageShareAllowedGroup> StageShareAllowedGroups { get; set; }
     public DbSet<DecorCatalogEntry> DecorCatalogEntries { get; set; }
@@ -365,6 +366,7 @@ public class MareDbContext : DbContext
         mb.Entity<SharePlace>().Property(p => p.UpdatedUtc).HasColumnType("timestamp with time zone");
         mb.Entity<SharePlace>().HasMany(p => p.AllowedIndividuals).WithOne(a => a.Place).HasForeignKey(a => a.PlaceId).OnDelete(DeleteBehavior.Cascade);
         mb.Entity<SharePlace>().HasMany(p => p.AllowedSyncshells).WithOne(a => a.Place).HasForeignKey(a => a.PlaceId).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<SharePlace>().HasMany(p => p.AllowedEditors).WithOne(a => a.Place).HasForeignKey(a => a.PlaceId).OnDelete(DeleteBehavior.Cascade);
 
         mb.Entity<SharePlaceAllowedUser>().ToTable("share_place_allowed_users");
         mb.Entity<SharePlaceAllowedUser>().HasKey(u => new { u.PlaceId, u.AllowedIndividualUid });
@@ -373,6 +375,10 @@ public class MareDbContext : DbContext
         mb.Entity<SharePlaceAllowedGroup>().ToTable("share_place_allowed_groups");
         mb.Entity<SharePlaceAllowedGroup>().HasKey(g => new { g.PlaceId, g.AllowedGroupGid });
         mb.Entity<SharePlaceAllowedGroup>().HasIndex(g => g.AllowedGroupGid);
+
+        mb.Entity<SharePlaceAllowedEditor>().ToTable("share_place_allowed_editors");
+        mb.Entity<SharePlaceAllowedEditor>().HasKey(e => new { e.PlaceId, e.EditorUid });
+        mb.Entity<SharePlaceAllowedEditor>().HasIndex(e => e.EditorUid);
 
         mb.Entity<HousingShare>().HasOne(s => s.Place).WithMany().HasForeignKey(s => s.PlaceId).OnDelete(DeleteBehavior.Cascade);
         mb.Entity<HousingScenario>().HasOne(s => s.Place).WithMany().HasForeignKey(s => s.PlaceId).OnDelete(DeleteBehavior.Cascade);
@@ -392,6 +398,7 @@ public class MareDbContext : DbContext
         mb.Entity<StageShare>().Property(s => s.Tag).HasColumnType("bytea");
         mb.Entity<StageShare>().Property(s => s.CreatedUtc).HasColumnType("timestamp with time zone");
         mb.Entity<StageShare>().Property(s => s.UpdatedUtc).HasColumnType("timestamp with time zone");
+        mb.Entity<StageShare>().Property(s => s.ContentRevision).IsConcurrencyToken();
         mb.Entity<StageShare>().HasMany(s => s.AllowedIndividuals).WithOne(a => a.Share).HasForeignKey(a => a.ShareId).OnDelete(DeleteBehavior.Cascade);
         mb.Entity<StageShare>().HasMany(s => s.AllowedSyncshells).WithOne(a => a.Share).HasForeignKey(a => a.ShareId).OnDelete(DeleteBehavior.Cascade);
 
@@ -424,6 +431,7 @@ public class MareDbContext : DbContext
         mb.Entity<HousingScenario>().Property(s => s.Tag).HasColumnType("bytea");
         mb.Entity<HousingScenario>().Property(s => s.CreatedUtc).HasColumnType("timestamp with time zone");
         mb.Entity<HousingScenario>().Property(s => s.UpdatedUtc).HasColumnType("timestamp with time zone");
+        mb.Entity<HousingScenario>().Property(s => s.ContentRevision).IsConcurrencyToken();
         mb.Entity<HousingScenario>().HasMany(s => s.AllowedIndividuals).WithOne(a => a.Share).HasForeignKey(a => a.ShareId).OnDelete(DeleteBehavior.Cascade);
         mb.Entity<HousingScenario>().HasMany(s => s.AllowedSyncshells).WithOne(a => a.Share).HasForeignKey(a => a.ShareId).OnDelete(DeleteBehavior.Cascade);
         mb.Entity<HousingScenario>().HasMany(s => s.AllowedEditors).WithOne(a => a.Share).HasForeignKey(a => a.ShareId).OnDelete(DeleteBehavior.Cascade);
