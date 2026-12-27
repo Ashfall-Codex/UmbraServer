@@ -19,6 +19,8 @@ public class SharePlace
     public bool NpcEnabled { get; set; }
     public bool DecorEnabled { get; set; }
     public int Audience { get; set; }
+    public bool EditorsCanEditNpcs { get; set; }
+    public bool EditorsCanEditDecors { get; set; }
     public uint ServerId { get; set; }
     public uint MapId { get; set; }
     public uint TerritoryId { get; set; }
@@ -37,6 +39,7 @@ public class SharePlace
     public DateTime? UpdatedUtc { get; set; }
     public ICollection<SharePlaceAllowedUser> AllowedIndividuals { get; set; } = new HashSet<SharePlaceAllowedUser>();
     public ICollection<SharePlaceAllowedGroup> AllowedSyncshells { get; set; } = new HashSet<SharePlaceAllowedGroup>();
+    public ICollection<SharePlaceAllowedEditor> AllowedEditors { get; set; } = new HashSet<SharePlaceAllowedEditor>();
 }
 
 public class SharePlaceAllowedUser
@@ -53,4 +56,12 @@ public class SharePlaceAllowedGroup
     public SharePlace Place { get; set; } = null!;
     [MaxLength(20)]
     public string AllowedGroupGid { get; set; } = string.Empty;
+}
+
+public class SharePlaceAllowedEditor
+{
+    public Guid PlaceId { get; set; }
+    public SharePlace Place { get; set; } = null!;
+    [MaxLength(10)]
+    public string EditorUid { get; set; } = string.Empty;
 }

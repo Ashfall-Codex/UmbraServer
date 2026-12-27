@@ -485,10 +485,10 @@ public partial class MareHub
         // Les listes d'accès stockent les identifiants normalisés en majuscules.
         var upperUid = UserUID.ToUpperInvariant();
 
-        export.EditableScenarioIds = await DbContext.HousingScenarioAllowedEditors.AsNoTracking()
-            .Where(e => e.EditorUid == UserUID || e.EditorUid == upperUid)
-            .Select(e => e.ShareId)
-            .Distinct()
+        export.EditableScenarioIds = await DbContext.HousingScenarios.AsNoTracking()
+            .Where(s => s.AllowedEditors.Any(e => e.EditorUid == UserUID || e.EditorUid == upperUid)
+                || (s.Place.EditorsCanEditNpcs && s.Place.AllowedEditors.Any(e => e.EditorUid == UserUID)))
+            .Select(s => s.Id)
             .ToListAsync().ConfigureAwait(false);
 
         export.InvitedScenarioIds = await DbContext.HousingScenarioAllowedUsers.AsNoTracking()

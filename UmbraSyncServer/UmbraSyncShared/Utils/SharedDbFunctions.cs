@@ -133,20 +133,17 @@ public static class SharedDbFunctions
             .Include(s => s.AllowedSyncshells)
             .Where(s => s.OwnerUID == uid).ToListAsync().ConfigureAwait(false));
 
-        dbContext.HousingScenarios.RemoveRange(await dbContext.HousingScenarios
-            .Include(s => s.AllowedIndividuals)
-            .Include(s => s.AllowedSyncshells)
-            .Include(s => s.AllowedEditors)
-            .Where(s => s.OwnerUID == uid).ToListAsync().ConfigureAwait(false));
-
-        dbContext.StageShares.RemoveRange(await dbContext.StageShares
-            .Include(s => s.AllowedIndividuals)
-            .Include(s => s.AllowedSyncshells)
-            .Where(s => s.OwnerUID == uid).ToListAsync().ConfigureAwait(false));
+        await dbContext.HousingScenarios.Where(s => s.OwnerUID == uid).ExecuteDeleteAsync().ConfigureAwait(false);
+        await dbContext.HousingScenarios.Where(s => s.LastEditorUid == uid)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastEditorUid, (string)null)).ConfigureAwait(false);
+        await dbContext.StageShares.Where(s => s.OwnerUID == uid).ExecuteDeleteAsync().ConfigureAwait(false);
+        await dbContext.StageShares.Where(s => s.LastEditorUid == uid)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastEditorUid, (string)null)).ConfigureAwait(false);
 
         dbContext.SharePlaces.RemoveRange(await dbContext.SharePlaces
             .Include(p => p.AllowedIndividuals)
             .Include(p => p.AllowedSyncshells)
+            .Include(p => p.AllowedEditors)
             .Where(p => p.OwnerUID == uid).ToListAsync().ConfigureAwait(false));
 
         dbContext.DecorCatalogFavorites.RemoveRange(await dbContext.DecorCatalogFavorites.Where(f => f.UserUID == uid).ToListAsync().ConfigureAwait(false));
@@ -193,6 +190,7 @@ public static class SharedDbFunctions
         dbContext.HousingScenarioAllowedUsers.RemoveRange(await dbContext.HousingScenarioAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
         dbContext.HousingScenarioAllowedEditors.RemoveRange(await dbContext.HousingScenarioAllowedEditors.Where(a => accessIdentifiers.Contains(a.EditorUid)).ToListAsync().ConfigureAwait(false));
         dbContext.SharePlaceAllowedUsers.RemoveRange(await dbContext.SharePlaceAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
+        dbContext.SharePlaceAllowedEditors.RemoveRange(await dbContext.SharePlaceAllowedEditors.Where(a => accessIdentifiers.Contains(a.EditorUid)).ToListAsync().ConfigureAwait(false));
         dbContext.StageShareAllowedUsers.RemoveRange(await dbContext.StageShareAllowedUsers.Where(a => accessIdentifiers.Contains(a.AllowedIndividualUid)).ToListAsync().ConfigureAwait(false));
 
         dbContext.Permissions.RemoveRange(await dbContext.Permissions.Where(p => p.UserUID == uid || p.OtherUserUID == uid).ToListAsync().ConfigureAwait(false));

@@ -28,6 +28,8 @@ public class HousingScenario
     public DateTime CreatedUtc { get; set; }
     public DateTime? UpdatedUtc { get; set; }
     public int ContentRevision { get; set; }
+    [MaxLength(10)]
+    public string LastEditorUid { get; set; }
     public ICollection<HousingScenarioAllowedUser> AllowedIndividuals { get; set; } = new HashSet<HousingScenarioAllowedUser>();
     public ICollection<HousingScenarioAllowedGroup> AllowedSyncshells { get; set; } = new HashSet<HousingScenarioAllowedGroup>();
     public ICollection<HousingScenarioAllowedEditor> AllowedEditors { get; set; } = new HashSet<HousingScenarioAllowedEditor>();
