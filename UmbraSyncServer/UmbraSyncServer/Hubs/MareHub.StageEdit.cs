@@ -14,7 +14,7 @@ public partial class MareHub
 {
     private static readonly TimeSpan StageEditLifetime = TimeSpan.FromMinutes(3);
 
-    private sealed record StageEditTarget(Guid ShareId, string OwnerUid, int ContentRevision, string LastEditorUid, List<string> Editors)
+    private sealed record StageEditTarget(Guid ShareId, string OwnerUid, int ContentRevision, List<string> Editors)
     {
         public bool Allows(string uid) => string.Equals(OwnerUid, uid, StringComparison.Ordinal) || Editors.Contains(uid, StringComparer.Ordinal);
     }
@@ -99,7 +99,7 @@ public partial class MareHub
     {
         var share = await DbContext.StageShares.AsNoTracking()
             .Where(s => s.Id == shareId)
-            .Select(s => new { s.OwnerUID, s.PlaceId, s.ContentRevision, s.LastEditorUid })
+            .Select(s => new { s.OwnerUID, s.PlaceId, s.ContentRevision })
             .SingleOrDefaultAsync().ConfigureAwait(false);
         if (share == null) return null;
 
@@ -107,7 +107,7 @@ public partial class MareHub
             .Where(e => e.PlaceId == placeId && e.Place.EditorsCanEditDecors)
             .Select(e => e.EditorUid)
             .ToListAsync().ConfigureAwait(false);
-        return new StageEditTarget(shareId, share.OwnerUID, share.ContentRevision, share.LastEditorUid ?? share.OwnerUID, editors);
+        return new StageEditTarget(shareId, share.OwnerUID, share.ContentRevision, editors);
     }
 
     private async Task<StageEditSessionDto> DescribeStageEditAsync(StageEditTarget target)
@@ -124,7 +124,6 @@ public partial class MareHub
             IsOpen = true,
             Participants = users.OrderBy(u => u.UID, StringComparer.Ordinal).Select(u => u.ToUserData()).ToList(),
             ContentRevision = target.ContentRevision,
-            LastEditorUid = target.LastEditorUid,
         };
     }
 }

@@ -104,7 +104,7 @@ public partial class MareHub
         share.DivisionId = dto.Location.DivisionId;
         share.HouseId = dto.Location.HouseId;
         share.RoomId = dto.Location.RoomId;
-        ApplyStageShareContent(share, dto, null);
+        ApplyStageShareContent(share, dto, legacy || dto.Overwrite || share.LastEditorUid == null ? null : UserUID);
 
         share.PlaceId = place?.Id;
         if (PlaceImposesAccess(place))
