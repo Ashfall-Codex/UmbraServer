@@ -151,7 +151,10 @@ public partial class MareHub
     private async Task<StageSharePublishResultDto> SaveStageShareAsync(StageShare share)
     {
         if (await TrySaveSharingAsync(share.Id).ConfigureAwait(false))
+        {
+            await NotifyStageEditAsync(share.Id).ConfigureAwait(false);
             return new StageSharePublishResultDto { Status = StageSharePublishStatus.Success, ContentRevision = share.ContentRevision };
+        }
 
         return new StageSharePublishResultDto
         {
