@@ -317,6 +317,7 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
         if (shouldCleanup)
         {
             await SafeLifecycleStep("GposeLobbyLeave", async () => { _ = await GposeLobbyLeave().ConfigureAwait(false); }).ConfigureAwait(false);
+            await SafeLifecycleStep("StageEditLeave", LeaveCurrentStageEditAsync).ConfigureAwait(false);
             await SafeLifecycleStep("QuestSessionLeave", async () => { _ = await QuestSessionLeave().ConfigureAwait(false); }).ConfigureAwait(false);
             await SafeLifecycleStep("WildRpWithdraw", async () => { _ = await WildRpWithdraw().ConfigureAwait(false); }).ConfigureAwait(false);
             if (_userConnections.ContainsKey(UserUID))
