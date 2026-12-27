@@ -412,6 +412,7 @@ public partial class MareHub
             PlaceId = isOwner || share.Place != null ? share.PlaceId : null,
             PlaceName = share.Place?.Name ?? string.Empty,
             HasPlaceEditors = hasPlaceEditors,
+            LastEditorUid = isOwner ? share.LastEditorUid ?? string.Empty : string.Empty,
         };
     }
 

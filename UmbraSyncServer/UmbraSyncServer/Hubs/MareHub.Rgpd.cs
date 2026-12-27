@@ -176,6 +176,9 @@ public partial class MareHub
                 StageDivisionId = p.StageDivisionId,
                 StageHouseId = p.StageHouseId,
                 StageRoomId = p.StageRoomId,
+                EditorUIDs = p.AllowedEditors.Select(e => e.EditorUid).ToList(),
+                EditorsCanEditNpcs = p.EditorsCanEditNpcs,
+                EditorsCanEditDecors = p.EditorsCanEditDecors,
             })
             .ToListAsync().ConfigureAwait(false);
 
@@ -199,6 +202,7 @@ public partial class MareHub
                 DivisionId = s.DivisionId,
                 HouseId = s.HouseId,
                 RoomId = s.RoomId,
+                LastEditorUID = s.LastEditorUid,
             })
             .ToListAsync().ConfigureAwait(false);
 
@@ -220,6 +224,8 @@ public partial class MareHub
                 WardId = s.WardId,
                 HouseId = s.HouseId,
                 RoomId = s.RoomId,
+                EditorUIDs = s.AllowedEditors.Select(e => e.EditorUid).ToList(),
+                LastEditorUID = s.LastEditorUid,
             })
             .ToListAsync().ConfigureAwait(false);
 
@@ -488,6 +494,26 @@ public partial class MareHub
         export.EditableScenarioIds = await DbContext.HousingScenarios.AsNoTracking()
             .Where(s => s.AllowedEditors.Any(e => e.EditorUid == UserUID || e.EditorUid == upperUid)
                 || (s.Place.EditorsCanEditNpcs && s.Place.AllowedEditors.Any(e => e.EditorUid == UserUID)))
+            .Select(s => s.Id)
+            .ToListAsync().ConfigureAwait(false);
+
+        export.EditablePlaceIds = await DbContext.SharePlaceAllowedEditors.AsNoTracking()
+            .Where(e => e.EditorUid == UserUID)
+            .Select(e => e.PlaceId)
+            .ToListAsync().ConfigureAwait(false);
+
+        export.EditableStageShareIds = await DbContext.StageShares.AsNoTracking()
+            .Where(s => s.Place.EditorsCanEditDecors && s.Place.AllowedEditors.Any(e => e.EditorUid == UserUID))
+            .Select(s => s.Id)
+            .ToListAsync().ConfigureAwait(false);
+
+        export.LastEditedScenarioIds = await DbContext.HousingScenarios.AsNoTracking()
+            .Where(s => s.LastEditorUid == UserUID)
+            .Select(s => s.Id)
+            .ToListAsync().ConfigureAwait(false);
+
+        export.LastEditedStageShareIds = await DbContext.StageShares.AsNoTracking()
+            .Where(s => s.LastEditorUid == UserUID)
             .Select(s => s.Id)
             .ToListAsync().ConfigureAwait(false);
 
