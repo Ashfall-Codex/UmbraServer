@@ -539,9 +539,21 @@ namespace MareSynchronosServer.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<int>("AnchorDivision")
+                        .HasColumnType("integer")
+                        .HasColumnName("anchor_division");
+
                     b.Property<int>("AnchorTerritory")
                         .HasColumnType("integer")
                         .HasColumnName("anchor_territory");
+
+                    b.Property<int>("AnchorWard")
+                        .HasColumnType("integer")
+                        .HasColumnName("anchor_ward");
+
+                    b.Property<int>("AnchorWorld")
+                        .HasColumnType("integer")
+                        .HasColumnName("anchor_world");
 
                     b.Property<float>("AnchorX")
                         .HasColumnType("real")

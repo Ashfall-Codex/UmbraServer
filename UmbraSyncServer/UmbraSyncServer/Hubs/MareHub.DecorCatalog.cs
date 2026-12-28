@@ -69,6 +69,9 @@ public partial class MareHub
             AnchorX = e.AnchorX,
             AnchorY = e.AnchorY,
             AnchorZ = e.AnchorZ,
+            AnchorWorld = e.AnchorWorld,
+            AnchorWard = e.AnchorWard,
+            AnchorDivision = e.AnchorDivision,
         });
 
         projected = dto.Sort switch
@@ -177,6 +180,9 @@ public partial class MareHub
         entry.AnchorY = dto.AnchorY;
         entry.AnchorZ = dto.AnchorZ;
         entry.AnchorTerritory = dto.AnchorTerritory;
+        entry.AnchorWorld = Math.Max(0, dto.AnchorWorld);
+        entry.AnchorWard = Math.Max(0, dto.AnchorWard);
+        entry.AnchorDivision = Math.Max(0, dto.AnchorDivision);
         entry.UpdatedUtc = now;
         await ApplyDecorPreviewAsync(entry, dto.PreviewImageBase64).ConfigureAwait(false);
 
@@ -343,6 +349,9 @@ public partial class MareHub
                 AnchorX = e.AnchorX,
                 AnchorY = e.AnchorY,
                 AnchorZ = e.AnchorZ,
+                AnchorWorld = e.AnchorWorld,
+                AnchorWard = e.AnchorWard,
+                AnchorDivision = e.AnchorDivision,
             })
             .FirstOrDefaultAsync().ConfigureAwait(false);
     }

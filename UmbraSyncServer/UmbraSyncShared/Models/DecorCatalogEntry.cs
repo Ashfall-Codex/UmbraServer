@@ -25,6 +25,9 @@ public class DecorCatalogEntry
     public float AnchorY { get; set; }
     public float AnchorZ { get; set; }
     public int AnchorTerritory { get; set; }
+    public int AnchorWorld { get; set; }
+    public int AnchorWard { get; set; }
+    public int AnchorDivision { get; set; }
     public byte[] Content { get; set; } = Array.Empty<byte>();
     public int NpcCount { get; set; }
     public int DisplayCount { get; set; }

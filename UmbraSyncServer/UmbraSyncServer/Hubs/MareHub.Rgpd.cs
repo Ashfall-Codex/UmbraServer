@@ -546,6 +546,9 @@ public partial class MareHub
                 DisplayCount = e.DisplayCount,
                 FavoriteCount = e.Favorites.Count(),
                 AnchorTerritory = e.AnchorTerritory,
+                AnchorWorld = e.AnchorWorld,
+                AnchorWard = e.AnchorWard,
+                AnchorDivision = e.AnchorDivision,
                 NpcCount = e.NpcCount,
             })
             .ToListAsync().ConfigureAwait(false);
