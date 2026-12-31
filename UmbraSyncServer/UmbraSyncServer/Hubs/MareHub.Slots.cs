@@ -98,6 +98,8 @@ public partial class MareHub
             return false;
         }
 
+        if (request.Location is { } place && (place.ServerId == 0 || place.TerritoryId == 0 || place.WardId == 0)) return false;
+
         Slot? slot;
         if (request.SlotId == Guid.Empty)
         {
