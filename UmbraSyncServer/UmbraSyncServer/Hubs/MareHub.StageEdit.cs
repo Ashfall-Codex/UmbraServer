@@ -14,14 +14,18 @@ public partial class MareHub
 {
     private static readonly TimeSpan StageEditLifetime = TimeSpan.FromMinutes(3);
 
-    private sealed record StageEditTarget(Guid ShareId, string OwnerUid, int ContentRevision, List<string> Editors)
+    private sealed record StageEditTarget(Guid ShareId, string OwnerUid, int ContentRevision, List<string> Editors, bool IsNpcScene = false)
     {
-        public bool Allows(string uid) => string.Equals(OwnerUid, uid, StringComparison.Ordinal) || Editors.Contains(uid, StringComparer.Ordinal);
+        public bool Allows(string uid) => string.Equals(OwnerUid, uid, StringComparison.Ordinal) || Editors.Contains(uid, StringComparer.OrdinalIgnoreCase);
     }
 
     private static string StageEditKey(Guid shareId) => $"StageEdit:{shareId:N}";
 
     private static string StageEditUserKey(string uid) => $"StageEditUser:{uid}";
+
+    private static string NpcEditUserKey(string uid) => $"NpcEditUser:{uid}";
+
+    private string[] CurrentEditKeys => [StageEditUserKey(UserUID), NpcEditUserKey(UserUID)];
 
     [Authorize(Policy = "Identified")]
     public async Task<StageEditSessionDto> StageEditJoin(Guid shareId)
@@ -36,7 +40,8 @@ public partial class MareHub
         }
 
         var db = _redis.Database;
-        string previous = await db.StringGetAsync(StageEditUserKey(UserUID)).ConfigureAwait(false);
+        string userKey = target.IsNpcScene ? NpcEditUserKey(UserUID) : StageEditUserKey(UserUID);
+        string previous = await db.StringGetAsync(userKey).ConfigureAwait(false);
         if (Guid.TryParse(previous, out var previousId) && previousId != shareId)
             await RemoveFromStageEditAsync(previousId).ConfigureAwait(false);
 
@@ -44,7 +49,7 @@ public partial class MareHub
         await db.SortedSetRemoveRangeByScoreAsync(key, double.NegativeInfinity, DateTimeOffset.UtcNow.ToUnixTimeSeconds()).ConfigureAwait(false);
         bool isNew = await db.SortedSetAddAsync(key, UserUID, DateTimeOffset.UtcNow.Add(StageEditLifetime).ToUnixTimeSeconds()).ConfigureAwait(false);
         await db.KeyExpireAsync(key, StageEditLifetime).ConfigureAwait(false);
-        await db.StringSetAsync(StageEditUserKey(UserUID), shareId.ToString("N"), StageEditLifetime).ConfigureAwait(false);
+        await db.StringSetAsync(userKey, shareId.ToString("N"), StageEditLifetime).ConfigureAwait(false);
 
         var session = await DescribeStageEditAsync(target).ConfigureAwait(false);
         if (isNew) await SendStageEditAsync(session).ConfigureAwait(false);
@@ -61,16 +66,22 @@ public partial class MareHub
 
     private async Task LeaveCurrentStageEditAsync()
     {
-        string current = await _redis.Database.StringGetAsync(StageEditUserKey(UserUID)).ConfigureAwait(false);
-        if (Guid.TryParse(current, out var shareId)) await RemoveFromStageEditAsync(shareId).ConfigureAwait(false);
+        foreach (string key in CurrentEditKeys)
+        {
+            string current = await _redis.Database.StringGetAsync(key).ConfigureAwait(false);
+            if (Guid.TryParse(current, out var shareId)) await RemoveFromStageEditAsync(shareId).ConfigureAwait(false);
+        }
     }
 
     private async Task RemoveFromStageEditAsync(Guid shareId)
     {
         var db = _redis.Database;
-        string current = await db.StringGetAsync(StageEditUserKey(UserUID)).ConfigureAwait(false);
-        if (Guid.TryParse(current, out var currentId) && currentId == shareId)
-            await db.KeyDeleteAsync(StageEditUserKey(UserUID)).ConfigureAwait(false);
+        foreach (string key in CurrentEditKeys)
+        {
+            string current = await db.StringGetAsync(key).ConfigureAwait(false);
+            if (Guid.TryParse(current, out var currentId) && currentId == shareId)
+                await db.KeyDeleteAsync(key).ConfigureAwait(false);
+        }
         if (!await db.SortedSetRemoveAsync(StageEditKey(shareId), UserUID).ConfigureAwait(false)) return;
         await NotifyStageEditAsync(shareId).ConfigureAwait(false);
     }
@@ -101,13 +112,28 @@ public partial class MareHub
             .Where(s => s.Id == shareId)
             .Select(s => new { s.OwnerUID, s.PlaceId, s.ContentRevision })
             .SingleOrDefaultAsync().ConfigureAwait(false);
-        if (share == null) return null;
+        if (share == null) return await LoadNpcEditTargetAsync(shareId).ConfigureAwait(false);
 
         List<string> editors = share.PlaceId is not { } placeId ? [] : await DbContext.SharePlaceAllowedEditors.AsNoTracking()
             .Where(e => e.PlaceId == placeId && e.Place.EditorsCanEditDecors)
             .Select(e => e.EditorUid)
             .ToListAsync().ConfigureAwait(false);
         return new StageEditTarget(shareId, share.OwnerUID, share.ContentRevision, editors);
+    }
+
+    private async Task<StageEditTarget?> LoadNpcEditTargetAsync(Guid shareId)
+    {
+        var share = await DbContext.HousingScenarios.AsNoTracking()
+            .Where(s => s.Id == shareId)
+            .Select(s => new { s.OwnerUID, s.PlaceId, s.ContentRevision, Editors = s.AllowedEditors.Select(e => e.EditorUid).ToList() })
+            .SingleOrDefaultAsync().ConfigureAwait(false);
+        if (share == null) return null;
+
+        List<string> editors = share.PlaceId is not { } placeId ? [] : await DbContext.SharePlaceAllowedEditors.AsNoTracking()
+            .Where(e => e.PlaceId == placeId && e.Place.EditorsCanEditNpcs)
+            .Select(e => e.EditorUid)
+            .ToListAsync().ConfigureAwait(false);
+        return new StageEditTarget(shareId, share.OwnerUID, share.ContentRevision, [.. share.Editors, .. editors], IsNpcScene: true);
     }
 
     private async Task<StageEditSessionDto> DescribeStageEditAsync(StageEditTarget target)

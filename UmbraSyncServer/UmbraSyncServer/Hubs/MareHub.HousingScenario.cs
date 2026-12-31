@@ -38,7 +38,7 @@ public partial class MareHub
             .SingleOrDefaultAsync(s => s.Id == dto.ShareId)
             .ConfigureAwait(false);
 
-        if (share == null && dto.IsDelegated)
+        if (share == null && (dto.IsDelegated || dto.BaseContentRevision.HasValue))
         {
             return new HousingScenarioUploadResultDto { Status = HousingScenarioUploadStatus.NotFound };
         }
@@ -142,6 +142,8 @@ public partial class MareHub
                 ContentRevision = HousingScenarioConflictRevision(isOwner, current?.LastEditorUid, current?.ContentRevision ?? 0),
             };
         }
+
+        await NotifyStageEditAsync(share.Id).ConfigureAwait(false);
 
         return new HousingScenarioUploadResultDto
         {
