@@ -464,6 +464,7 @@ public partial class MareHub
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
         var (hasRights, group) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
+        if (!hasRights) return;
 
         _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
 
