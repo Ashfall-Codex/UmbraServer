@@ -20,18 +20,16 @@ internal static class AutoDetectScheduleEvaluator
             var tz = ResolveTimeZone(schedule.TimeZone);
             var nowLocal = TimeZoneInfo.ConvertTime(nowUtc, tz);
             var dayIndex = ((int)nowLocal.DayOfWeek + 6) % 7; // Monday=0
-            if (!schedule.ActiveWeekdays.Contains(dayIndex)) return false;
-
-            var todayStart = nowLocal.Date + start;
-            var todayEnd = nowLocal.Date + end;
+            var time = nowLocal.TimeOfDay;
+            bool startsToday = schedule.ActiveWeekdays.Contains(dayIndex);
             if (end == start) return false; // zero window
             if (end < start)
             {
-                // window spans midnight
-                return nowLocal >= todayStart || nowLocal < todayEnd;
+                bool startedYesterday = schedule.ActiveWeekdays.Contains((dayIndex + 6) % 7);
+                return (startsToday && time >= start) || (startedYesterday && time < end);
             }
 
-            return nowLocal >= todayStart && nowLocal < todayEnd;
+            return startsToday && time >= start && time < end;
         }
         else
         {
