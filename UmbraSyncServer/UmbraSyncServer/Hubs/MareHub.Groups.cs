@@ -113,7 +113,11 @@ public partial class MareHub
         if (!isInGroup) return;
 
         var ownedShells = await DbContext.Groups.CountAsync(g => g.OwnerUID == dto.User.UID).ConfigureAwait(false);
-        if (ownedShells >= _maxExistingGroupsByUser) return;
+        if (ownedShells >= _maxExistingGroupsByUser)
+        {
+            await Clients.Caller.Client_ReceiveServerMessage(MessageSeverity.Warning, "Ownership was not transferred: this user already owns the maximum number of syncshells").ConfigureAwait(false);
+            return;
+        }
 
         var prevOwner = await DbContext.GroupPairs.SingleOrDefaultAsync(g => g.GroupGID == dto.Group.GID && g.GroupUserUID == UserUID).ConfigureAwait(false);
         prevOwner.IsPinned = false;
@@ -238,7 +242,7 @@ public partial class MareHub
 
         foreach (var pair in notPinned)
         {
-            await Clients.Users(groupPairs.Where(p => p.IsPinned).Select(g => g.GroupUserUID)).Client_GroupPairLeft(new GroupPairDto(dto.Group, pair.GroupUser.ToUserData())).ConfigureAwait(false);
+            await Clients.Users(groupPairs.Where(p => p.IsPinned || p.IsModerator).Select(g => g.GroupUserUID)).Client_GroupPairLeft(new GroupPairDto(dto.Group, pair.GroupUser.ToUserData())).ConfigureAwait(false);
 
             var pairIdent = await GetUserIdent(pair.GroupUserUID).ConfigureAwait(false);
             if (string.IsNullOrEmpty(pairIdent)) continue;
@@ -464,6 +468,7 @@ public partial class MareHub
         _logger.LogCallInfo(MareHubLogger.Args(dto));
 
         var (hasRights, group) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
+        if (!hasRights) return;
 
         _logger.LogCallInfo(MareHubLogger.Args(dto, "Success"));
 
@@ -965,24 +970,8 @@ public partial class MareHub
         var (userIsOwner, _) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
         var (userIsModerator, _) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
 
-        if (dto.GroupUserInfo.HasFlag(GroupUserInfo.IsPinned) && userIsModerator && !userPair.IsPinned)
-        {
-            userPair.IsPinned = true;
-        }
-        else if (userIsModerator && userPair.IsPinned)
-        {
-            userPair.IsPinned = false;
-        }
-
-        if (dto.GroupUserInfo.HasFlag(GroupUserInfo.IsModerator) && userIsOwner && !userPair.IsModerator)
-        {
-            userPair.IsModerator = true;
-        }
-        else if (userIsOwner && userPair.IsModerator)
-        {
-            userPair.IsModerator = false;
-        }
-
+        if (userIsModerator) userPair.IsPinned = dto.GroupUserInfo.HasFlag(GroupUserInfo.IsPinned);
+        if (userIsOwner) userPair.IsModerator = dto.GroupUserInfo.HasFlag(GroupUserInfo.IsModerator);
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
@@ -1075,7 +1064,8 @@ public partial class MareHub
 
         if (profile.IsDisabled)
         {
-            return new GroupProfileDto { Group = dto.Group, IsDisabled = true };
+            var (canManage, _) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
+            if (!canManage) return new GroupProfileDto { Group = dto.Group, IsDisabled = true };
         }
 
         return new GroupProfileDto
@@ -1086,7 +1076,7 @@ public partial class MareHub
             ProfileImageBase64 = profile.Base64ProfileImage,
             BannerImageBase64 = profile.Base64BannerImage,
             IsNsfw = profile.IsNSFW,
-            IsDisabled = false,
+            IsDisabled = profile.IsDisabled,
             BorderColor = profile.BorderColor,
         };
     }
@@ -1152,25 +1142,7 @@ public partial class MareHub
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        // Broadcast to all group members
-        var resultDto = new GroupProfileDto
-        {
-            Group = dto.Group,
-            Description = profile.Description,
-            Tags = profile.Tags,
-            ProfileImageBase64 = profile.Base64ProfileImage,
-            BannerImageBase64 = profile.Base64BannerImage,
-            IsNsfw = profile.IsNSFW,
-            IsDisabled = profile.IsDisabled,
-            BorderColor = profile.BorderColor,
-        };
-
-        var groupPairs = await DbContext.GroupPairs.AsNoTracking()
-            .Where(p => p.GroupGID == dto.Group.GID)
-            .Select(p => p.GroupUserUID)
-            .ToListAsync().ConfigureAwait(false);
-
-        await Clients.Users(groupPairs).Client_GroupSendProfile(resultDto).ConfigureAwait(false);
+        await _groupAdmin.BroadcastProfileAsync(DbContext, group, profile).ConfigureAwait(false);
 
         _logger.LogCallInfo(MareHubLogger.Args(dto.Group, "Success"));
     }

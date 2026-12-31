@@ -212,6 +212,43 @@ public partial class MareHub
         }
     }
 
+    private async Task<bool> IsShareAddressRefusedAsync(Guid shareId, ShareAddress? current, ShareAddress wanted, bool isDecor)
+    {
+        if (current is { } known)
+        {
+            if (known.IsSameAs(wanted)) return false;
+            _logger.LogCallWarning(MareHubLogger.Args(shareId, "share address change refused"));
+            return true;
+        }
+
+        if (!wanted.IsPlausible)
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(shareId, "share address refused"));
+            return true;
+        }
+
+        var decors = (await DbContext.StageShares.AsNoTracking().Where(s => s.OwnerUID == UserUID)
+            .Select(s => new { s.WorldId, s.TerritoryId, s.WardId, s.DivisionId, s.HouseId, s.RoomId })
+            .ToListAsync().ConfigureAwait(false))
+            .ConvertAll(s => ShareAddress.FromStage(s.WorldId, s.TerritoryId, s.WardId, s.DivisionId, s.HouseId, s.RoomId));
+        var scenes = (await DbContext.HousingScenarios.AsNoTracking().Where(s => s.OwnerUID == UserUID)
+            .Select(s => new { s.ServerId, s.TerritoryId, s.WardId, s.DivisionId, s.HouseId, s.RoomId })
+            .ToListAsync().ConfigureAwait(false))
+            .ConvertAll(s => ShareAddress.FromLocation(s.ServerId, s.TerritoryId, s.WardId, s.DivisionId, s.HouseId, s.RoomId));
+
+        if (isDecor ? decors.Count >= _maxStageSharesByUser : scenes.Count >= _maxHousingScenariosByUser)
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(shareId, "share limit reached"));
+            return true;
+        }
+
+        if (!wanted.IsResidential) return false;
+        var homes = decors.Concat(scenes).Where(a => a.IsResidential).Select(a => a.Home).ToHashSet();
+        if (homes.Contains(wanted.Home) || homes.Count < _maxSharedHomesByUser) return false;
+        _logger.LogCallWarning(MareHubLogger.Args(shareId, "shared home limit reached"));
+        return true;
+    }
+
     private static string[]? NormalizePlaceAccess(List<string>? values, Func<string, string> normalize, int maxLength)
     {
         if (values is { Count: > PlaceMaxAccessEntries }) return null;

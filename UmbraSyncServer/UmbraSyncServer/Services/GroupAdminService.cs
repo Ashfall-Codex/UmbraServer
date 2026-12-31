@@ -386,10 +386,22 @@ public sealed class GroupAdminService
         profile.IsNSFW = isNsfw;
         await db.SaveChangesAsync().ConfigureAwait(false);
 
-        var members = await MemberUidsAsync(db, gid).ConfigureAwait(false);
-        await _hub.Clients.Users(members).Client_GroupSendProfile(new GroupProfileDto
+        await BroadcastProfileAsync(db, group!, profile).ConfigureAwait(false);
+        return GroupAdminStatus.Ok;
+    }
+
+    /// <summary>
+    /// Le contenu d'un profil masqué n'est envoyé qu'au propriétaire et aux modérateurs.
+    /// </summary>
+    public async Task BroadcastProfileAsync(MareDbContext db, Group group, GroupProfile profile)
+    {
+        var members = await db.GroupPairs.AsNoTracking().Where(p => p.GroupGID == group.GID)
+            .Select(p => new { p.GroupUserUID, p.IsModerator }).ToListAsync().ConfigureAwait(false);
+        var readers = members.Where(m => !profile.IsDisabled || m.IsModerator || string.Equals(m.GroupUserUID, group.OwnerUID, StringComparison.Ordinal))
+            .Select(m => m.GroupUserUID).ToList();
+        await _hub.Clients.Users(readers).Client_GroupSendProfile(new GroupProfileDto
         {
-            Group = group!.ToGroupData(),
+            Group = group.ToGroupData(),
             Description = profile.Description,
             Tags = profile.Tags,
             ProfileImageBase64 = profile.Base64ProfileImage,
@@ -398,6 +410,9 @@ public sealed class GroupAdminService
             IsDisabled = profile.IsDisabled,
             BorderColor = profile.BorderColor,
         }).ConfigureAwait(false);
-        return GroupAdminStatus.Ok;
+
+        var others = members.Select(m => m.GroupUserUID).Except(readers, StringComparer.Ordinal).ToList();
+        if (others.Count > 0)
+            await _hub.Clients.Users(others).Client_GroupSendProfile(new GroupProfileDto { Group = group.ToGroupData(), IsDisabled = true }).ConfigureAwait(false);
     }
 }

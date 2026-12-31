@@ -14,18 +14,27 @@ namespace MareSynchronosServer.Hubs;
 public partial class MareHub
 {
     private const int HousingScenarioUnknownRevision = -1;
+    private const int HousingScenarioMaxCipherBytes = 32 * 1024 * 1024;
+    private const int HousingScenarioMaxDescriptionLength = 1024;
 
     [Authorize(Policy = "Identified")]
     public async Task<HousingScenarioUploadResultDto> HousingScenarioUpload(HousingScenarioUploadRequestDto dto)
     {
         _logger.LogCallInfo(MareHubLogger.Args(dto.ShareId));
 
-        var normalizedUsers = dto.AllowedIndividuals
+        if (dto.ShareId == Guid.Empty || dto.CipherData is not { Length: > 0 and <= HousingScenarioMaxCipherBytes }
+            || dto.Nonce is not { Length: 12 } || dto.Tag is not { Length: 16 } || dto.Salt is not { Length: > 0 and <= 64 })
+        {
+            _logger.LogCallWarning(MareHubLogger.Args(dto.ShareId, "payload refused"));
+            return new HousingScenarioUploadResultDto { Status = HousingScenarioUploadStatus.Forbidden };
+        }
+
+        var normalizedUsers = (dto.AllowedIndividuals ?? [])
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Select(NormalizeUid)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var normalizedGroups = dto.AllowedSyncshells
+        var normalizedGroups = (dto.AllowedSyncshells ?? [])
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Select(NormalizeGroup)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -62,6 +71,13 @@ public partial class MareHub
             };
         }
 
+        if (isOwner)
+        {
+            ShareAddress? address = share == null ? null : ShareAddress.FromLocation(share.ServerId, share.TerritoryId, share.WardId, share.DivisionId, share.HouseId, share.RoomId);
+            if (await IsShareAddressRefusedAsync(dto.ShareId, address, ShareAddress.From(dto.Location), isDecor: false).ConfigureAwait(false))
+                return new HousingScenarioUploadResultDto { Status = HousingScenarioUploadStatus.Forbidden };
+        }
+
         var place = isOwner ? await GetPlaceForUploadAsync(dto.PlaceId, share?.PlaceId).ConfigureAwait(false) : null;
         if (isOwner && PlaceIsMissing(dto.PlaceId, place))
         {
@@ -82,11 +98,11 @@ public partial class MareHub
             DbContext.HousingScenarios.Add(share);
         }
 
-        if (isOwner || !string.IsNullOrWhiteSpace(dto.Description)) share.Description = dto.Description ?? string.Empty;
-        share.CipherData = dto.CipherData ?? Array.Empty<byte>();
-        share.Nonce = dto.Nonce ?? Array.Empty<byte>();
-        share.Salt = dto.Salt ?? Array.Empty<byte>();
-        share.Tag = dto.Tag ?? Array.Empty<byte>();
+        if (isOwner || !string.IsNullOrWhiteSpace(dto.Description)) share.Description = Truncate(dto.Description ?? string.Empty, HousingScenarioMaxDescriptionLength);
+        share.CipherData = dto.CipherData;
+        share.Nonce = dto.Nonce;
+        share.Salt = dto.Salt;
+        share.Tag = dto.Tag;
         share.UpdatedUtc = now;
         share.ContentRevision++;
         share.LastEditorUid = isOwner ? null : UserUID;
@@ -284,19 +300,19 @@ public partial class MareHub
 
         if (share == null) return null;
 
-        var description = dto.Description ?? string.Empty;
+        var description = Truncate(dto.Description ?? string.Empty, HousingScenarioMaxDescriptionLength);
         if (!string.Equals(share.Description, description, StringComparison.Ordinal))
         {
             share.Description = description;
             share.UpdatedUtc = DateTime.UtcNow;
         }
 
-        var normalizedUsers = dto.AllowedIndividuals
+        var normalizedUsers = (dto.AllowedIndividuals ?? [])
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Select(NormalizeUid)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var normalizedGroups = dto.AllowedSyncshells
+        var normalizedGroups = (dto.AllowedSyncshells ?? [])
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Select(NormalizeGroup)
             .Distinct(StringComparer.OrdinalIgnoreCase)

@@ -38,7 +38,7 @@ public partial class MareHub
     private async Task<StageSharePublishResultDto> StoreStageShareAsync(StageShareUploadRequestDto dto, bool legacy)
     {
         if (dto.ShareId == Guid.Empty || dto.CipherData == null || dto.CipherData.Length == 0 || dto.CipherData.Length > StageShareMaxCipherBytes
-            || dto.Nonce == null || dto.Salt == null || dto.Tag == null)
+            || dto.Nonce is not { Length: 12 } || dto.Tag is not { Length: 16 } || dto.Salt is not { Length: > 0 and <= 64 })
         {
             return new StageSharePublishResultDto { Status = StageSharePublishStatus.Invalid };
         }
@@ -78,6 +78,13 @@ public partial class MareHub
         {
             ApplyStageShareContent(share!, dto, UserUID);
             return await SaveStageShareAsync(share!).ConfigureAwait(false);
+        }
+
+        ShareAddress? address = share == null ? null : ShareAddress.FromStage(share.WorldId, share.TerritoryId, share.WardId, share.DivisionId, share.HouseId, share.RoomId);
+        if (await IsShareAddressRefusedAsync(dto.ShareId, address, ShareAddress.From(dto.Location), isDecor: true).ConfigureAwait(false))
+        {
+            if (legacy) throw new HubException("This stage was refused: its address cannot change, or a sharing limit was reached");
+            return new StageSharePublishResultDto { Status = StageSharePublishStatus.Forbidden };
         }
 
         var place = await GetPlaceForUploadAsync(dto.PlaceId, share?.PlaceId).ConfigureAwait(false);
