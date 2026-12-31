@@ -61,6 +61,8 @@ public partial class MareHub
             .ConfigureAwait(false);
 
         if (share == null && dto.IsDelegated) return new StageSharePublishResultDto { Status = StageSharePublishStatus.NotFound };
+        if (share == null && await DbContext.HousingScenarios.AnyAsync(s => s.Id == dto.ShareId).ConfigureAwait(false))
+            return new StageSharePublishResultDto { Status = StageSharePublishStatus.Invalid };
 
         bool isOwner = share == null || (!dto.IsDelegated && string.Equals(share.OwnerUID, UserUID, StringComparison.Ordinal));
         if (!isOwner && (legacy || !await IsPlaceEditorAsync(share!.PlaceId, e => e.Place.EditorsCanEditDecors).ConfigureAwait(false)))
