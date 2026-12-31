@@ -35,6 +35,15 @@ public class ServerConfiguration : MareConfigurationBase
 
     [RemoteConfiguration]
     public int MaxCharaDataByUser { get; set; } = 30;
+
+    [RemoteConfiguration]
+    public int MaxStageSharesByUser { get; set; } = 100;
+
+    [RemoteConfiguration]
+    public int MaxHousingScenariosByUser { get; set; } = 100;
+
+    [RemoteConfiguration]
+    public int MaxSharedHomesByUser { get; set; } = 30;
     
     [RemoteConfiguration]
     public bool BroadcastPresenceOnPermissionChange { get; set; } = false;
@@ -86,6 +95,9 @@ public class ServerConfiguration : MareConfigurationBase
         sb.AppendLine($"{nameof(PurgeUnusedAccounts)} => {PurgeUnusedAccounts}");
         sb.AppendLine($"{nameof(PurgeUnusedAccountsPeriodInDays)} => {PurgeUnusedAccountsPeriodInDays}");
         sb.AppendLine($"{nameof(MaxCharaDataByUser)} => {MaxCharaDataByUser}");
+        sb.AppendLine($"{nameof(MaxStageSharesByUser)} => {MaxStageSharesByUser}");
+        sb.AppendLine($"{nameof(MaxHousingScenariosByUser)} => {MaxHousingScenariosByUser}");
+        sb.AppendLine($"{nameof(MaxSharedHomesByUser)} => {MaxSharedHomesByUser}");
         sb.AppendLine($"{nameof(BroadcastPresenceOnPermissionChange)} => {BroadcastPresenceOnPermissionChange}");
         sb.AppendLine($"{nameof(HubExecutionConcurrencyLimit)} => {HubExecutionConcurrencyLimit}");
         sb.AppendLine($"{nameof(McdfStorageDirectory)} => {McdfStorageDirectory}");

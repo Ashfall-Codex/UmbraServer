@@ -39,6 +39,9 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
     private readonly Uri _fileServerAddress;
     private readonly Version _expectedClientVersion;
     private readonly int _maxCharaDataByUser;
+    private readonly int _maxStageSharesByUser;
+    private readonly int _maxHousingScenariosByUser;
+    private readonly int _maxSharedHomesByUser;
     private readonly AutoDetectScheduleCache _autoDetectScheduleCache;
     private readonly McdfShareStorage _mcdfStorage;
 
@@ -73,6 +76,9 @@ public partial class MareHub : Hub<IMareHub>, IMareHub
         _fileServerAddress = configuration.GetValue<Uri>(nameof(ServerConfiguration.CdnFullUrl));
         _expectedClientVersion = configuration.GetValueOrDefault(nameof(ServerConfiguration.ExpectedClientVersion), new Version(0, 0, 0));
         _maxCharaDataByUser = configuration.GetValueOrDefault(nameof(ServerConfiguration.MaxCharaDataByUser), 30);
+        _maxStageSharesByUser = configuration.GetValueOrDefault(nameof(ServerConfiguration.MaxStageSharesByUser), 100);
+        _maxHousingScenariosByUser = configuration.GetValueOrDefault(nameof(ServerConfiguration.MaxHousingScenariosByUser), 100);
+        _maxSharedHomesByUser = configuration.GetValueOrDefault(nameof(ServerConfiguration.MaxSharedHomesByUser), 30);
         _contextAccessor = contextAccessor;
         _redis = redisDb;
         _gPoseLobbyDistributionService = gPoseLobbyDistributionService;
